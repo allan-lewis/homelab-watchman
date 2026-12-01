@@ -47,7 +47,11 @@ system packages covered it; don't re-add one without a real reason.
 **Fully built and live-verified against the real `allans-home-lab`
 repo**: all four extractors, all three resolver ecosystems (OCI
 registries, GitHub releases, Terraform registry), persistence, metrics,
-AI drafting, and the full vcs PR lifecycle including both cleanup sweeps.
+AI drafting (now including real release-notes/changelog links for OCI
+version bumps, not just GitHub-release-backed deps - see
+`resolve.OciImageRepositories` and `GitHubReleaseClient.findMatchingRelease`
+in [architecture.md](docs/architecture.md#resolve)), and the full vcs PR
+lifecycle including both cleanup sweeps.
 Every piece in this list has at some point been run for real against
 `allan-lewis/allans-home-lab` and had its output checked directly against
 the GitHub/registry APIs, not just trusted — that pattern (verify against
@@ -99,3 +103,26 @@ not to be.
 - **Doppler secret names deliberately don't name the AI provider**
   (`HOMELAB_WATCHMAN_AI_API_KEY`, not `..._ANTHROPIC_...`) — the provider
   is meant to stay swappable via Spring AI config alone.
+- **`oldText` for an OCI `VERSION_BUMP` must be the exact file substring,
+  not a display string.** It has to include the identifier even when no
+  digest was previously pinned, because the file always does. Got this
+  wrong once, live, on nginx — see architecture.md's `plan` section for
+  the detail and pr-lifecycle.md's rejection section for how the PR
+  actually ended up fixed (closing the bad PR and letting a normal
+  re-run recreate it does **not** work — see the next bullet).
+- **Closing a tool-written PR to fix a *content* bug (not a wrong
+  *value*) permanently "rejects" that exact value too**, because
+  `SKIPPED_REJECTED` can't tell the two apart from the GitHub API alone.
+  Re-running `--apply` afterward will not recreate it. See
+  [pr-lifecycle.md](docs/pr-lifecycle.md#closing-a-pr-to-fix-a-tool-written-bug-permanently-rejects-that-value-too)
+  for exactly what to do instead (replicate `apply()`'s branch/edit/PR
+  sequence by hand against the API).
+- **`OciImageRepositories`' identifier → GitHub repo map is manually
+  curated and verified, not derived.** A new OCI dependency gets no
+  release notes at all until a verified entry (and, if the repo's tag
+  format is actually new - not just a variant `matchTag()` already
+  handles - a check of `matchTag()` against it) is added by hand. Don't
+  guess an entry without confirming it live the way every existing one
+  was; a wrong mapping produces a confidently-linked wrong release page,
+  which is worse than the honest "no release notes available" this
+  replaced.

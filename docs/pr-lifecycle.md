@@ -88,6 +88,14 @@ Practically: if you close a PR without merging it, re-running `--apply` won't re
 
 "The exact value" means different things for the two kinds, and matching the wrong one is a real bug this project hit once it started giving digest-refresh titles a fixed tag (see above): for `VERSION_BUMP` it's the new version/tag, which is genuinely unique per proposal; for `DIGEST_REFRESH` it's the tag's **own digest**, not the tag itself — the tag never changes across digest refreshes, so matching on it would treat one rejected digest as a standing rejection of every future rebuild of that tag, forever. Confirmed live on sonarr: rejecting a digest-refresh PR and then re-scanning while the upstream image hadn't rebuilt again correctly still reported `SKIPPED_REJECTED` (matching by digest); the fix is what stops a *different* future digest from being wrongly swallowed by that same rejection.
 
+### Closing a PR to fix a tool-written bug permanently "rejects" that value too
+
+`SKIPPED_REJECTED` can't distinguish "a human looked at this proposal and decided against it" from "this PR's *content* was wrong (a bug in this tool wrote something malformed) but the *value* it was proposing was always correct." Both look identical from the API: a closed, unmerged PR whose title names the value now being proposed again.
+
+Hit live: `docker.io/library/nginx`'s `1.31.9 -> 1.31.10` version bump was correct, but a bug (see "Things that aren't obvious" in the top-level `CLAUDE.md`) made `apply()` write a malformed image ref. Closing that PR (#637) to let a fixed re-run recreate it correctly instead produced `SKIPPED_REJECTED` for `1.31.10` — the close itself, not any human rejection of the version, is what the title-match logic saw. Since `VERSION_BUMP` titles are deterministic and only ever encode the target version, there was no way to make the next run's proposal title differently and route around it.
+
+There's no code fix for this — the guard is doing exactly its job (never resurrect a closed-without-merge proposal) and weakening it would reintroduce the original problem this section opened with. If you ever have to close a tool-written PR because its *content* (not its target value) was wrong: re-running `--apply` afterward will not recreate it. You have to replicate what `apply()` does by hand against the GitHub API directly — create/reset the branch from the current base SHA, apply the corrected edit via the Contents API, open the PR, add the `watchman` label — using the same branch name `branchName()` would have produced. That's exactly what happened for nginx's replacement, PR #640.
+
 ## Why we sometimes disagree with Renovate on digest, but never on version
 
 Renovate and this tool both watch most of the same dependencies here, and generally agree on which tag is "latest" — but can differ on the exact *digest* pinned for that tag, for two unrelated reasons.

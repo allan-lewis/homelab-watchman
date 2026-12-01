@@ -62,6 +62,24 @@ error text.
   prereleases). Strips everything up to the last `/` in the returned tag,
   since not every project's release tag matches the bare version string
   verbatim (authentik tags releases as `version/2026.8.6`, not `2026.8.6`).
+  Also `findMatchingRelease(owner, repo, version)` — unlike
+  `latestRelease`, this looks for a *specific* already-resolved version,
+  since it's used for OCI images where the registry (not GitHub) decided
+  what "latest" is. Tries formal releases first, falls back to plain git
+  tags if none exist (Checkmk: real tags, no release bodies - gets a real
+  link, `notes=null`, never a fabricated summary). The owner/repo for an
+  OCI identifier comes from `OciImageRepositories`, a curated map verified
+  live entry-by-entry - an OCI registry path is *not* reliably its GitHub
+  source (`ghcr.io/linuxserver/<app>` is actually
+  `linuxserver/docker-<app>`; Docker Hub orgs routinely don't match the
+  GitHub org at all, e.g. `vaultwarden/server` → `dani-garcia/vaultwarden`).
+  The tag-matching itself (`matchTag`) is one general rule, not per-repo
+  cases, despite linuxserver's own repos disagreeing with each other on
+  format (confirmed live: prowlarr/lidarr/radarr/sonarr/plex use
+  `<version>.<build>-ls<N>`, bazarr uses `v<version>-ls<N>`, transmission
+  inserts an `-r0` infix) - strip a leading `v`/`release-` from *both*
+  sides, then accept an exact match or a prefix match followed by a
+  non-digit.
 - `TerraformRegistryClient` — all available versions for a provider, via
   the public, unauthenticated Terraform Registry API.
 
@@ -125,6 +143,23 @@ Skipping this once caused a real bug: a version bump that wrote a bare
 tag left nothing for the next scan to compare a digest against, which
 then looked identical to "the digest changed" on every subsequent run.
 
+`oldText` for that same case has to be the *exact* substring
+`GitHubPullRequestClient` will `String.replace()` out of the file -
+`identifier:tag[@digest]`, always including the identifier, even when
+`currentDigest()` is null. A real bug here wrote just the bare old tag
+as `oldText` whenever no digest was previously pinned, which is honest
+as a *display* string but not as a literal file substring - replacing
+it left the original identifier duplicated in front of the new
+`identifier:tag@digest` text. Confirmed live on nginx's `1.31.9` →
+`1.31.10` bump (the only one of a batch of three concurrent proposals
+with no digest already pinned beforehand - the other two had one, so
+their `oldText` was already a full match and the bug stayed hidden).
+
+`VERSION_BUMP` for an OCI image also tries to resolve real release notes
+via `GitHubReleaseClient.findMatchingRelease` + `OciImageRepositories`
+(see `resolve`, above) - `DIGEST_REFRESH` never does, since the version
+hasn't changed and there's nothing new to look up.
+
 ## ai
 
 `PrTextGenerator` writes PR title/body only — it does not decide whether
@@ -144,6 +179,21 @@ digest refresh as a version change (`"bump X from 4.0.20 to 4.0.20"` is
 technically true but misleading — it reads as "update to the same
 version", not "same version, new build" — so the prompt requires
 `"refresh X image digest"` phrasing instead for that kind).
+
+The user prompt also includes a `classifyVersionDelta` hint
+(`MAJOR`/`MINOR`/`PATCH`, from the first differing numeric-group position
+between old and new version only - e.g. `6.4.4 -> 7.0.3` is `MAJOR`,
+`1.31.9 -> 1.31.10` is `PATCH`) and, for OCI images with a real match,
+the actual release notes/link from `resolve.GitHubReleaseClient`. Both
+are explicitly framed to the model as signals to calibrate *tone*
+(a MAJOR delta deserves a stronger "worth checking before merging" note),
+never as license to invent a specific compatibility break the notes
+don't actually mention - same "never invent" rule as before, just now
+covering compatibility commentary too. A release-notes URL with no body
+(Checkmk's tag-only case) is passed through and must still be surfaced
+in the body - an earlier version of this prompt-building code silently
+dropped the URL whenever `releaseNotes` was blank, even if
+`releaseNotesUrl` was real.
 
 ## vcs
 
