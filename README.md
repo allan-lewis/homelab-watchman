@@ -71,15 +71,34 @@ CLI `scan` command runs in this mode. See
 Building and publishing is CI-driven, not manual - Docker Hub is purely a
 push target, never a build system. CI validates every push/PR
 (`compileJava test bootBuildImage`, no publish); pushing a version tag
-builds the image again with that version baked in and publishes it:
+builds the image again with that version baked in and publishes it.
 
-```
-git tag v2026.12.0
-git push origin v2026.12.0
-```
+**There's no release branch - you always tag `main`, after the change is
+already on it, never before and never on a feature branch.** This repo
+has no branch-protection/PR requirement today, so the usual flow is:
+
+1. Push (or merge) your change to `main` as normal. CI's `build` job runs
+   on that push and validates it, same as any other push - nothing about
+   this step is release-specific yet.
+2. Once `main` is in the state you actually want to publish, tag that
+   commit (the tag defaults to `HEAD`, i.e. whatever `main` currently
+   points to - make sure you've pulled/pushed first so your local `main`
+   isn't behind):
+   ```
+   git checkout main && git pull
+   git tag v2026.12.0
+   git push origin v2026.12.0
+   ```
+3. The tag push triggers CI again, this time against that exact tagged
+   commit, and the `publish` job (gated on the ref being a `v*` tag) runs
+   and pushes the image.
 
 This publishes both `allanelewis/homelab-watchman:v2026.12.0` and
 `:latest`. See [.github/workflows/docker-image.yml](.github/workflows/docker-image.yml).
+
+If you ever need to tag a commit other than the current tip of `main`
+(e.g. re-releasing an older commit), pass that commit explicitly:
+`git tag v2026.12.0 <commit-sha>`.
 
 `./gradlew bootBuildImage` still works locally to build (not publish) the
 image for testing - no Doppler secrets needed for the build itself, only
