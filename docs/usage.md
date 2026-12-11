@@ -181,3 +181,11 @@ Current state of every tracked dependency (the same `DependencyState` rows the C
   { "identifier": "ghcr.io/linuxserver/radarr", "file": "radarr.nix", "currentValue": "6.4.4", "latestKnownValue": "7.0.3", "updateKind": "VERSION_BUMP", "lastPrUrl": "https://github.com/allan-lewis/allans-home-lab/pull/123", "lastPrStatus": "CREATED", "lastCheckedAt": "2026-12-11T06:00:45Z" }
 ]
 ```
+
+### `GET /health`
+
+Plain liveness check - no data, just confirms the app is up and the embedded web server is answering requests.
+
+```json
+{ "status": "ok", "service": "homelab-watchman" }
+```
