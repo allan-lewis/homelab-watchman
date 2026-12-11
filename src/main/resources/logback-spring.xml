@@ -1,34 +1,55 @@
 <configuration>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
 
-    <property name="LOG_FILE" value=".logs/homelab-watchman.log"/>
-
-    <appender name="FILE" class="ch.qos.logback.core.FileAppender">
-        <file>${LOG_FILE}</file>
-        <append>true</append>
-        <encoder>
-            <pattern>${FILE_LOG_PATTERN}</pattern>
-        </encoder>
-    </appender>
-
     <!--
-        Everything goes to FILE. Only WARN+ also goes to CONSOLE, so the
-        scan report (printed via plain System.out, not this logging
-        framework) stays the only thing visible on a normal run - but a
-        real problem (e.g. a failed DB/HTTP call) still surfaces on console
-        too, rather than silently vanishing into the log file.
+        server mode has no System.out scan report to keep clean (the
+        scheduler logs everything through SLF4J already), and a relative
+        file path doesn't reliably resolve to anything writable in a
+        container - so it just logs to console, same as every other
+        container in this homelab (captured via journald).
     -->
-    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
-            <level>WARN</level>
-        </filter>
-        <encoder>
-            <pattern>${CONSOLE_LOG_PATTERN}</pattern>
-        </encoder>
-    </appender>
+    <springProfile name="server">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>${CONSOLE_LOG_PATTERN}</pattern>
+            </encoder>
+        </appender>
 
-    <root level="INFO">
-        <appender-ref ref="FILE"/>
-        <appender-ref ref="CONSOLE"/>
-    </root>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="!server">
+        <property name="LOG_FILE" value=".logs/homelab-watchman.log"/>
+
+        <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+            <file>${LOG_FILE}</file>
+            <append>true</append>
+            <encoder>
+                <pattern>${FILE_LOG_PATTERN}</pattern>
+            </encoder>
+        </appender>
+
+        <!--
+            Everything goes to FILE. Only WARN+ also goes to CONSOLE, so the
+            scan report (printed via plain System.out, not this logging
+            framework) stays the only thing visible on a normal run - but a
+            real problem (e.g. a failed DB/HTTP call) still surfaces on console
+            too, rather than silently vanishing into the log file.
+        -->
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+                <level>WARN</level>
+            </filter>
+            <encoder>
+                <pattern>${CONSOLE_LOG_PATTERN}</pattern>
+            </encoder>
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="FILE"/>
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
 </configuration>
