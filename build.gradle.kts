@@ -5,7 +5,10 @@ plugins {
 }
 
 group = "com.allanlewis"
-version = "0.1.0-SNAPSHOT"
+// CI's publish job sets APP_VERSION from the pushed git tag (e.g.
+// "v2026.12.0") so bootBuildImage's imageName below picks it up directly.
+// Local/manual runs with no APP_VERSION set keep the literal fallback.
+version = System.getenv("APP_VERSION") ?: "0.1.0-SNAPSHOT"
 
 java {
     toolchain {

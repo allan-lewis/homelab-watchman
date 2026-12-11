@@ -41,8 +41,14 @@ doppler run -- ./gradlew bootRun --args="scan"                        # dry run 
 doppler run -- ./gradlew bootRun --args="scan --apply"                # the real thing
 doppler run -- ./gradlew bootRun --args="scan --apply --only <id>"    # scoped - use this for anything new
 doppler run -- env SPRING_PROFILES_ACTIVE=server ./gradlew bootRun    # server mode locally: scheduler + API, no CLI scan
-./gradlew bootBuildImage                   # build the container image (needs Docker Hub secrets too)
+./gradlew bootBuildImage                   # build the container image locally, no publish, no secrets needed
 ```
+
+Publishing is CI-driven, not manual: push a `v*` tag and
+`.github/workflows/docker-image.yml` builds and pushes
+`allanelewis/homelab-watchman:<tag>` + `:latest` to Docker Hub. Docker Hub
+is purely a push target now — it never builds anything itself. See
+[README.md](README.md#releasing-the-container-image).
 
 Java 25 and Gradle 9 come from `allans-home-lab`'s `devops` NixOS profile
 (`nixos/modules/java`) on bellatrix — there is **no per-project dev shell
@@ -64,7 +70,12 @@ and exposes a read-only REST API over run history and current dependency
 state, for a container deployment on a NixOS host - see architecture.md's
 `provision`/`orchestrate`/`scheduler`/`api` sections. No auth on the API
 (trusted LAN only) and no write endpoints; only the scheduler triggers
-scans.
+scans. Also: CI (`.github/workflows/docker-image.yml`) now validates every
+push/PR and publishes to Docker Hub on a pushed `v*` tag — previously
+this was entirely manual, same as its `homelab-dashboard`/`homelab-metrics`
+siblings still are. Version tags follow those siblings' existing
+`vYYYY.MM.N` convention (e.g. `v2026.12.0`), used verbatim as the Docker
+tag too.
 Every piece in this list has at some point been run for real against
 `allan-lewis/allans-home-lab` and had its output checked directly against
 the GitHub/registry APIs, not just trusted — that pattern (verify against

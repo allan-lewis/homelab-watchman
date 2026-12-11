@@ -66,9 +66,21 @@ CLI `scan` command runs in this mode. See
 [docs/usage.md#running-as-a-server](docs/usage.md#running-as-a-server) and
 [docs/usage.md#api](docs/usage.md#api).
 
-## Building the container image
+## Releasing the container image
+
+Building and publishing is CI-driven, not manual - Docker Hub is purely a
+push target, never a build system. CI validates every push/PR
+(`compileJava test bootBuildImage`, no publish); pushing a version tag
+builds the image again with that version baked in and publishes it:
 
 ```
-doppler run --project homelab --config prd -- ./gradlew bootBuildImage
-docker push allanelewis/homelab-watchman:<version>
+git tag v2026.12.0
+git push origin v2026.12.0
 ```
+
+This publishes both `allanelewis/homelab-watchman:v2026.12.0` and
+`:latest`. See [.github/workflows/docker-image.yml](.github/workflows/docker-image.yml).
+
+`./gradlew bootBuildImage` still works locally to build (not publish) the
+image for testing - no Doppler secrets needed for the build itself, only
+for publishing, which CI alone does.
