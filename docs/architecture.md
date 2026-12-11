@@ -1,9 +1,48 @@
 # Architecture
 
 Single Gradle module, package-organized by pipeline stage. Data flows
-`scan -> plan -> ai -> vcs`, with `resolve` feeding `plan` and `persist`/`metrics`
-recording state at the end. See [usage.md](usage.md) for the CLI and
-[pr-lifecycle.md](pr-lifecycle.md) for exactly how `vcs` decides what to do.
+`provision -> scan -> plan -> ai -> vcs`, with `resolve` feeding `plan`
+and `persist`/`metrics` recording state at the end. `orchestrate` ties
+that whole pipeline together behind one shared entry point, called by
+either `cli` (one-shot, default Spring profile) or `scheduler` (cron-driven,
+`server` profile) - see that section below for why the split exists. See
+[usage.md](usage.md) for the CLI and [pr-lifecycle.md](pr-lifecycle.md)
+for exactly how `vcs` decides what to do.
+
+## provision
+
+`RepoArchiveProvisioner` materializes the base branch's current contents
+onto local disk for `scan`'s extractors to read, and cleans up afterward.
+The only implementation, `GitHubZipballArchiveProvisioner`, downloads
+`GET /repos/{owner}/{repo}/zipball/{ref}` and extracts it to an ephemeral
+temp directory - no git CLI, no local checkout, extending to the read
+side the same GitHub-API-only approach `vcs` already uses on the write
+side (see `vcs`, below, and CLAUDE.md's "Things that aren't obvious").
+Used by both the CLI and the scheduled server run, so there's exactly one
+code path for "get a fresh copy of the repo to scan," not two.
+
+GitHub documents this endpoint as a 302 redirect to `codeload.github.com`
+- a different host. The default HTTP client redirect policy is **not**
+trusted to carry the `Authorization` header across that hop (a private
+repo needs it on both requests); instead the `RestClient` is built with
+`HttpClient.Redirect.NEVER` and the redirect is followed by hand, with the
+same Bearer token explicitly re-attached on the second request.
+
+The zipball nests everything under one top-level `{repo}-{shortsha}/`
+directory; extraction locates that single child directory and returns it
+(throwing if the archive ever has zero or more than one top-level entry,
+as a defensive check against GitHub changing this format). Extraction
+also rejects any entry whose path would resolve outside the destination
+directory (zip-slip protection).
+
+This replaces what used to be `GitCheckoutGuard` plus a required
+`--repo <path>` CLI flag: that guard shelled out to `git` (read-only) to
+confirm a *user-supplied* local checkout was on the right branch and in
+sync with `origin`, because `scan` otherwise had no way to know whether
+disk state was trustworthy. Once nothing reads from a persistent local
+checkout at all - every scan gets its own fresh, ephemeral one - there's
+nothing left for that guard to protect, so it was deleted rather than
+kept around for one mode only.
 
 ## scan
 
@@ -27,15 +66,10 @@ Each produces `CandidateDependency(identifier, file, currentValue, currentDigest
 `currentDigest() != null`, which stopped being reliable once a third kind
 with no digest existed.
 
-`GitCheckoutGuard` isn't an extractor, but runs before any of them: it
-shells out to `git` (read-only — `rev-parse`/`ls-remote`, never a fetch) to
-confirm the `--repo` checkout is exactly on the configured base branch and
-exactly in sync with `origin/<base>`. `vcs` is immune to checkout
-staleness (every write branches from the real remote base branch via the
-API), but `scan` reads whatever's on disk - a stale checkout makes the
-planner re-propose already-merged changes. Hard-aborts the whole run on
-mismatch; see [usage.md](usage.md#--repo-path--required) for the exact
-error text.
+Every extractor just reads whatever `Path` it's handed - today that's
+always the temp directory `provision` just extracted, for both the CLI and
+the scheduled run. Nothing in this package knows or cares that it used to
+be a user-supplied `--repo <path>`.
 
 ## resolve
 
@@ -205,8 +239,8 @@ design choice, not just a convenience: it means `vcs` never touches the
 *actual* local clone of `allans-home-lab` (which has its own in-progress
 branch and commits at any given time) - every operation branches from
 whatever the real remote base branch currently is, so it's immune to the
-local checkout ever being wrong or stale. The same isn't true of `scan`,
-which is why `GitCheckoutGuard` exists (see "scan" above).
+local checkout ever being wrong or stale. `scan` now gets the same
+immunity a different way - see `provision`, above.
 
 `GitHubPullRequestClient` implements the idempotent lifecycle in
 [pr-lifecycle.md](pr-lifecycle.md): one stable branch per (identifier,
@@ -241,13 +275,85 @@ fix (`must use terraform init -upgrade`) until a human runs it - confirmed
 live, including that `terraform init -upgrade` afterward correctly
 re-resolves and re-locks.
 
+## orchestrate
+
+`ScanService` is the one shared "run a scan" entry point - extraction,
+planning, the apply-branch (merged-branch cleanup, stale-PR cleanup,
+reconciliation), persistence, and metrics, in that order. It used to be
+`cli.ScanCommand` itself before the `server` profile needed the exact
+same pipeline driven by a cron trigger instead of a human: rather than
+duplicate the sequence or let it drift between two callers, the pipeline
+moved here and both `cli.ScanCommand` and `scheduler.ScheduledScanRunner`
+call into it.
+
+`ScanService` knows nothing about printing or CLI arguments - it reports
+facts through a `ScanListener` callback interface (`planned`,
+`branchesCleaned`, `reconcileOutcome`, etc.) instead, in exactly the order
+the real work happens. `ScanCommand` implements `ScanListener` itself and
+prints from each callback, reproducing the CLI's original console output
+line-for-line; `ScheduledScanRunner` passes `ScanListener.NO_OP` and just
+logs a one-line summary of the returned `ScanResult` via SLF4J. One
+`GitCheckoutGuard.verify()`-shaped concern deliberately did *not* move
+here: there isn't one anymore (see `provision`, above) - both callers now
+hand `ScanService` an already-fresh checkout.
+
 ## persist
 
-`ScanRun` and `DependencyState` (Spring Data JPA, embedded H2 file DB)
-record every run's results - per-dependency current/latest value,
-`UpdateKind`, and PR link/status - for every candidate, not just the ones
-with a pending update. This exists from the MVP specifically so a future
-GUI has state to render without needing its own storage design.
+`ScanRun`, `DependencyState`, and `ScanRunOutcome` (Spring Data JPA,
+embedded H2 file DB) record every run's results. `DependencyState` holds
+one row per dependency - current/latest value, `UpdateKind`, and PR
+link/status - upserted every run for every candidate, not just the ones
+with a pending update, so it always reflects latest-known state.
+`ScanRunOutcome` instead holds one row *per candidate per run*, linked to
+that run's `ScanRun` row by foreign key: `DependencyState` alone can't
+answer "what happened in run #42" once a later run overwrites it, and
+`ScanRun`'s own `candidatesFound`/`prsOpened` are aggregate counts with no
+per-dependency detail. `ScanRunOutcome` exists specifically to back the
+[API](#api)'s run-history endpoint with that detail. Written right after
+`ScanRun` itself is saved, since it needs that row's generated id as its
+foreign key (`ScanRun` has no id setter - only Hibernate ever assigns it,
+via `save()`).
+
+This all exists from the MVP specifically so a future GUI has state to
+render without needing its own storage design; the `server` profile's API
+is the first thing that actually reads it.
+
+## scheduler
+
+Only active under the `server` Spring profile (`@Profile("server")`
+throughout this package, plus a dedicated `@Configuration` class for
+`@EnableScheduling` so the scheduling infrastructure itself doesn't exist
+in the CLI's default profile). `ScheduledScanRunner.runScheduledScan()`
+runs on `homelab.watchman.schedule.cron`: provisions a fresh checkout via
+`RepoArchiveProvisioner`, calls `ScanService.run(..., apply=true,
+only=null, ScanListener.NO_OP)`, logs the result, and always cleans up
+the ephemeral checkout in a `finally` - even if the scan itself threw.
+Catches broadly (`Exception`, not just `RuntimeException`) so one bad run
+(a download failure, a GitHub API outage) never prevents the *next*
+scheduled run from firing.
+
+Always applies, unlike the CLI's dry-run-by-default - the entire point of
+running unattended is to actually open/update PRs, not log candidates
+nobody's watching.
+
+## api
+
+Also only active under `server` (`@Profile("server")` on every
+controller). Read-only REST over the repositories in `persist`, projected
+into plain DTO records rather than serializing the JPA entities directly
+(mainly to avoid `ScanRunOutcome`'s `@ManyToOne` back-reference needing
+Jackson-specific handling, and to keep the wire format decoupled from the
+persistence mapping):
+
+- `GET /api/runs` — paged `ScanRun` history, newest first.
+- `GET /api/runs/{id}` — one run's detail plus its `ScanRunOutcome` rows.
+- `GET /api/dependencies` — current `DependencyState` snapshot, ordered by
+  identifier.
+
+No write endpoints anywhere - only `scheduler` ever triggers a scan - and
+no authentication, since this is meant to stay trusted-LAN-only (the GUI
+that eventually consumes it lives elsewhere and isn't in scope here). See
+[usage.md](usage.md#api) for exact response shapes.
 
 ## metrics
 
@@ -264,7 +370,10 @@ MVP (manual CLI, local): Doppler, `homelab` project, `prd` config,
 which secrets and what each is for.
 
 Deployed (post-MVP, once this runs as a scheduled container on a NixOS
-host): a new `nixos/profiles/homelab-watchman/` profile in
-`allans-home-lab` with `sops.secrets`/`sops.templates`, rendered to an env
-file - the same shape as the existing `authentik.env`/`immich.env`
-profiles.
+host): the same `HOMELAB_WATCHMAN_*` env vars, plus `SPRING_PROFILES_ACTIVE=server`
+to select the scheduler/API mode (see `scheduler`/`api`, above), supplied
+by a new `nixos/profiles/homelab-watchman/` profile in `allans-home-lab`
+with `sops.secrets`/`sops.templates`, rendered to an env file - the same
+shape as the existing `authentik.env`/`immich.env` profiles. That NixOS
+profile itself is still not written - genuinely out of scope here, not
+just deferred busywork, since it lives in a different repo entirely.

@@ -41,14 +41,14 @@ including how one supersedes the other.
 ## Quickstart
 
 ```
-# See what would change, no side effects
-doppler run -- ./gradlew bootRun --args="scan --repo /home/lab/src/allans-home-lab"
+# See what would change, no side effects - always scans a fresh copy of main
+doppler run -- ./gradlew bootRun --args="scan"
 
 # Do it for real: draft PR text, open/update PRs, run cleanup sweeps
-doppler run -- ./gradlew bootRun --args="scan --repo /home/lab/src/allans-home-lab --apply"
+doppler run -- ./gradlew bootRun --args="scan --apply"
 
 # Try a single dependency first - the recommended way to test anything new
-doppler run -- ./gradlew bootRun --args="scan --repo /home/lab/src/allans-home-lab --apply --only ghcr.io/linuxserver/sonarr"
+doppler run -- ./gradlew bootRun --args="scan --apply --only ghcr.io/linuxserver/sonarr"
 ```
 
 Full flag reference, including `-v`/`--verbose` and exactly what
@@ -56,6 +56,15 @@ Full flag reference, including `-v`/`--verbose` and exactly what
 
 Each run persists state to a local H2 file DB (`./data/`) and writes
 Prometheus metrics in textfile-collector format to `./metrics/homelab-watchman.prom`.
+
+## Running as a server
+
+The same jar also runs as a long-lived server (`SPRING_PROFILES_ACTIVE=server`):
+scans run on a cron schedule instead of on demand, always applying, and a
+read-only REST API exposes run history and current dependency state. No
+CLI `scan` command runs in this mode. See
+[docs/usage.md#running-as-a-server](docs/usage.md#running-as-a-server) and
+[docs/usage.md#api](docs/usage.md#api).
 
 ## Building the container image
 

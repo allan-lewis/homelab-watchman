@@ -1,5 +1,6 @@
 package com.allanlewis.homelabwatchman.persist;
 
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -11,4 +12,6 @@ public interface DependencyStateRepository extends JpaRepository<DependencyState
     // those two candidates collapse into one row here, which loses nothing
     // since both instances always carry identical values.
     Optional<DependencyState> findByIdentifierAndFile(String identifier, String file);
+
+    List<DependencyState> findAllByOrderByIdentifierAsc();
 }

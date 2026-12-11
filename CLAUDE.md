@@ -9,8 +9,14 @@ A dependency-update bot for
 to run *alongside* Renovate (not replace it), covering what Renovate
 can't: container image refs and app versions embedded directly in Nix
 modules, and Terraform provider version floors. Single Gradle module,
-Java 25, Spring Boot 4 / Spring AI 2, no local git checkout anywhere in
-the write path — see [docs/architecture.md](docs/architecture.md).
+Java 25, Spring Boot 4 / Spring AI 2, no local git checkout anywhere at
+all, read or write — see [docs/architecture.md](docs/architecture.md).
+
+Runs two ways from the same jar: as a one-shot CLI (default profile,
+`scan` on demand) or as a long-running server (`server` profile,
+scheduled scans + a read-only REST API) for a container deployment. Both
+always scan a freshly-downloaded copy of the base branch - see
+`architecture.md`'s `provision`/`orchestrate`/`scheduler`/`api` sections.
 
 **Read these before changing anything**, in this order:
 1. [docs/usage.md](docs/usage.md) — the CLI, every flag, exact output.
@@ -31,9 +37,10 @@ for secrets:
 
 ```bash
 ./gradlew compileJava test                 # compile + unit tests, no secrets needed
-doppler run -- ./gradlew bootRun --args="scan --repo <path>"                        # dry run
-doppler run -- ./gradlew bootRun --args="scan --repo <path> --apply"                # the real thing
-doppler run -- ./gradlew bootRun --args="scan --repo <path> --apply --only <id>"     # scoped - use this for anything new
+doppler run -- ./gradlew bootRun --args="scan"                        # dry run - always scans a fresh copy of main
+doppler run -- ./gradlew bootRun --args="scan --apply"                # the real thing
+doppler run -- ./gradlew bootRun --args="scan --apply --only <id>"    # scoped - use this for anything new
+doppler run -- env SPRING_PROFILES_ACTIVE=server ./gradlew bootRun    # server mode locally: scheduler + API, no CLI scan
 ./gradlew bootBuildImage                   # build the container image (needs Docker Hub secrets too)
 ```
 
@@ -51,7 +58,13 @@ AI drafting (now including real release-notes/changelog links for OCI
 version bumps, not just GitHub-release-backed deps - see
 `resolve.OciImageRepositories` and `GitHubReleaseClient.findMatchingRelease`
 in [architecture.md](docs/architecture.md#resolve)), and the full vcs PR
-lifecycle including both cleanup sweeps.
+lifecycle including both cleanup sweeps. Also: a `server` Spring profile
+that runs scans on a cron schedule (always applying - no dry-run default)
+and exposes a read-only REST API over run history and current dependency
+state, for a container deployment on a NixOS host - see architecture.md's
+`provision`/`orchestrate`/`scheduler`/`api` sections. No auth on the API
+(trusted LAN only) and no write endpoints; only the scheduler triggers
+scans.
 Every piece in this list has at some point been run for real against
 `allan-lewis/allans-home-lab` and had its output checked directly against
 the GitHub/registry APIs, not just trusted — that pattern (verify against
@@ -62,8 +75,6 @@ that; several "looks right" results in this project's history turned out
 not to be.
 
 **Not started / explicitly deferred**:
-- Running as anything other than a manual CLI (a scheduled container on
-  a NixOS host was the original plan post-MVP; hasn't been picked up).
 - Secrets for a *deployed* run would move from Doppler to sops-nix,
   mirroring `authentik.env`/`immich.env` in allans-home-lab — see
   architecture.md's Secrets section. Still Doppler-only today.
@@ -78,12 +89,25 @@ not to be.
 
 ## Things that aren't obvious from the code
 
-- **Everything in `vcs` is GitHub-API-only, on purpose.** No JGit, no
-  local git operations anywhere in the write path. If you're tempted to
-  add a local checkout/clone step for anything in `vcs`, stop — the
-  entire reason this is API-only is to stay immune to the real local
-  clone's state (in-progress branches, staleness), which `scan` is *not*
-  immune to (`GitCheckoutGuard` exists only because of that asymmetry).
+- **Everything in this tool is GitHub-API-only, on purpose — no JGit, no
+  local git operations anywhere, read or write.** This used to be true
+  only of `vcs` (to stay immune to a real local clone's state -
+  in-progress branches, staleness); `scan` used to be the one exception,
+  reading from a user-supplied `--repo <path>`, and `GitCheckoutGuard`
+  existed solely to catch a stale/wrong-branch checkout before trusting
+  it. `--repo` is gone now - `provision.GitHubZipballArchiveProvisioner`
+  downloads a fresh zipball of the base branch for every scan (CLI or
+  scheduled), so `GitCheckoutGuard` was deleted rather than kept: there's
+  no longer a persistent local checkout for it to protect. If you're
+  tempted to add a local checkout/clone step anywhere, stop.
+- **The zipball download's redirect is followed by hand, not by the HTTP
+  client's default policy.** GitHub's `.../zipball/{ref}` endpoint 302s
+  to `codeload.github.com` - a different host. Letting a client follow
+  that automatically risks it silently dropping the `Authorization`
+  header on the cross-host hop (needed for a private repo), so
+  `GitHubZipballArchiveProvisioner` builds its `RestClient` with
+  `HttpClient.Redirect.NEVER` and manually re-`GET`s the `Location`
+  header with the same Bearer token explicitly re-attached.
 - **A digest, naively read, is the multi-arch index's digest, not the
   image's.** This bit twice: once for proposing phantom digest refreshes
   on unchanged images, and once more severely when the fix for that only

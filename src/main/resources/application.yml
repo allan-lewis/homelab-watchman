@@ -21,5 +21,8 @@ homelab:
     github:
       token: ${HOMELAB_WATCHMAN_GITHUB_TOKEN:}
       repository: allan-lewis/allans-home-lab
+      base-branch: main
+    schedule:
+      cron: "0 0 6 * * *"
     metrics:
       output-path: ./metrics/homelab-watchman.prom

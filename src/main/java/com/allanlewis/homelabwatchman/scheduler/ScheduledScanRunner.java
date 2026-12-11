@@ -1,0 +1,51 @@
+package com.allanlewis.homelabwatchman.scheduler;
+
+import com.allanlewis.homelabwatchman.orchestrate.ScanListener;
+import com.allanlewis.homelabwatchman.orchestrate.ScanResult;
+import com.allanlewis.homelabwatchman.orchestrate.ScanService;
+import com.allanlewis.homelabwatchman.provision.RepoArchiveProvisioner;
+import java.nio.file.Path;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Profile;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+/**
+ * Runs unattended on a cron, always applying (creates/updates PRs, no
+ * dry-run) against a fresh checkout of the base branch. Broad exception
+ * handling so one bad run (download failure, GitHub API outage) never
+ * stops future scheduled invocations.
+ */
+@Component
+@Profile("server")
+public class ScheduledScanRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(ScheduledScanRunner.class);
+
+    private final RepoArchiveProvisioner archiveProvisioner;
+    private final ScanService scanService;
+
+    public ScheduledScanRunner(RepoArchiveProvisioner archiveProvisioner, ScanService scanService) {
+        this.archiveProvisioner = archiveProvisioner;
+        this.scanService = scanService;
+    }
+
+    @Scheduled(cron = "${homelab.watchman.schedule.cron}")
+    public void runScheduledScan() {
+        log.info("Starting scheduled scan");
+        Path repoRoot = null;
+        try {
+            repoRoot = archiveProvisioner.provision();
+            ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
+            log.info("Scheduled scan finished: {} candidates, {} PR(s) opened",
+                    result.candidates().size(), result.prsOpened());
+        } catch (Exception e) {
+            log.error("Scheduled scan failed", e);
+        } finally {
+            if (repoRoot != null) {
+                archiveProvisioner.cleanup(repoRoot);
+            }
+        }
+    }
+}
