@@ -182,7 +182,7 @@ Current state of every tracked dependency (the same `DependencyState` rows the C
 ]
 ```
 
-### `GET /health`
+### `GET /api/health`
 
 Plain liveness check - no data, just confirms the app is up and the embedded web server is answering requests.
 

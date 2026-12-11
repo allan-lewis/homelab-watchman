@@ -15,7 +15,7 @@ class HealthControllerTest {
 
     @Test
     void healthReturnsOk() {
-        mvc.get().uri("/health")
+        mvc.get().uri("/api/health")
                 .assertThat().hasStatusOk()
                 .bodyJson().extractingPath("$.status").isEqualTo("ok");
     }
