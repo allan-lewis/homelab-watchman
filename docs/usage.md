@@ -64,6 +64,16 @@ One dependency failing (a transient GitHub/registry/AI error) doesn't abort the 
 ghcr.io/linuxserver/sonarr: FAILED - 503 Service Unavailable: ...
 ```
 
+The same applies one step earlier, while *resolving* a dependency's latest value. If a registry/GitHub lookup fails (e.g. ghcr.io answering `429 Too Many Requests`), that dependency's report line becomes `FAILED` instead of `no-op`, the summary counts it separately, and the rest of the run carries on:
+
+```
+ghcr.io/linuxserver/sonarr     FAILED - GET https://ghcr.io/v2/linuxserver/sonarr/manifests/4.0.20 returned 429
+...
+3 version bump(s), 5 digest refresh(es), 15 up to date, 2 FAILED (left untouched)
+```
+
+A dependency that failed to resolve is left completely alone for that run: no stale-PR cleanup, no PR changes, and its persisted state/run outcome isn't written (so it keeps whatever it had from the last run that did resolve it). See [pr-lifecycle.md](pr-lifecycle.md#a-failed-lookup-is-not-a-no-op) for the real incident this prevents.
+
 ### `-v` / `--verbose`
 
 Changes only the per-dependency report line — nothing about what gets written. Default is terse (bare version, or a label):

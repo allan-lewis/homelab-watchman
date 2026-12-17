@@ -87,7 +87,7 @@ class UpdatePlannerTest {
         CandidateDependency candidate = new CandidateDependency(
                 "docker.io/library/nginx", Path.of("nginx.nix"), "1.31.9", null, Ecosystem.OCI_IMAGE);
 
-        List<ProposedUpdate> updates = ociPlanner.plan(List.of(candidate));
+        List<ProposedUpdate> updates = ociPlanner.plan(List.of(candidate)).updates();
 
         assertThat(updates).hasSize(1);
         ProposedUpdate update = updates.get(0);
@@ -99,5 +99,27 @@ class UpdatePlannerTest {
         assertThat(fileLine.replace(update.oldText(), update.newText())).isEqualTo(
                 "    image = \"docker.io/library/nginx:1.31.10@sha256:"
                         + "6a89681c1c2ec5850990e79e69d19f353fcbda343ca193a5e66d466f49ba2b15\";");
+    }
+
+    @Test
+    void oneCandidateFailingToResolveIsRecordedAndDoesNotStopTheRest() {
+        OciRegistryClient registryClient = mock(OciRegistryClient.class);
+        when(registryClient.listTags("ghcr.io/example/flaky"))
+                .thenThrow(new IllegalStateException("GET https://ghcr.io/v2/example/flaky/tags/list?n=1000 returned 429"));
+        when(registryClient.listTags("ghcr.io/example/fine")).thenReturn(List.of("1.0.0", "1.1.0"));
+        when(registryClient.resolveDigest("ghcr.io/example/fine", "1.1.0")).thenReturn(Optional.empty());
+
+        UpdatePlanner ociPlanner = new UpdatePlanner(registryClient, mock(GitHubReleaseClient.class), null);
+        CandidateDependency flaky = new CandidateDependency(
+                "ghcr.io/example/flaky", Path.of("x.nix"), "1.0.0", null, Ecosystem.OCI_IMAGE);
+        CandidateDependency fine = new CandidateDependency(
+                "ghcr.io/example/fine", Path.of("x.nix"), "1.0.0", null, Ecosystem.OCI_IMAGE);
+
+        PlanResult result = ociPlanner.plan(List.of(flaky, fine));
+
+        assertThat(result.failures()).containsOnlyKeys(flaky);
+        assertThat(result.failures().get(flaky)).contains("429");
+        assertThat(result.updates()).singleElement()
+                .satisfies(u -> assertThat(u.candidate()).isEqualTo(fine));
     }
 }

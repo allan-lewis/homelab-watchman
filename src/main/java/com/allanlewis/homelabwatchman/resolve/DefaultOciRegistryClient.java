@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -38,7 +39,15 @@ public class DefaultOciRegistryClient implements OciRegistryClient {
             MediaType.valueOf("application/vnd.docker.distribution.manifest.v2+json"),
             MediaType.valueOf("application/vnd.oci.image.manifest.v1+json"));
 
-    private final RestClient restClient = RestClient.create();
+    private final RestClient restClient;
+
+    public DefaultOciRegistryClient() {
+        this(RestClient.create());
+    }
+
+    DefaultOciRegistryClient(RestClient restClient) {
+        this.restClient = restClient;
+    }
 
     @Override
     public List<String> listTags(String repository) {
@@ -59,9 +68,12 @@ public class DefaultOciRegistryClient implements OciRegistryClient {
             Page result = restClient.get()
                     .uri(pageUrl)
                     .headers(h -> h.setBearerAuth(token))
-                    .exchange((request, response) -> new Page(
-                            response.bodyTo(TagsListResponse.class),
-                            response.getHeaders().getFirst(HttpHeaders.LINK)));
+                    .exchange((request, response) -> {
+                        requireSuccess(response.getStatusCode(), pageUrl);
+                        return new Page(
+                                response.bodyTo(TagsListResponse.class),
+                                response.getHeaders().getFirst(HttpHeaders.LINK));
+                    });
 
             if (result.body() != null && result.body().tags() != null) {
                 allTags.addAll(result.body().tags());
@@ -118,13 +130,30 @@ public class DefaultOciRegistryClient implements OciRegistryClient {
                     h.setAccept(MANIFEST_ACCEPT);
                 })
                 .exchange((request, response) -> {
-                    if (!response.getStatusCode().is2xxSuccessful()) {
-                        return Optional.<String>empty();
-                    }
+                    requireSuccess(response.getStatusCode(), url);
                     String indexDigest = response.getHeaders().getFirst("Docker-Content-Digest");
                     ManifestOrIndex body = response.bodyTo(ManifestOrIndex.class);
                     return Optional.of(amd64Digest(body).orElse(indexDigest));
                 });
+    }
+
+    /**
+     * Any non-2xx from a tags/manifest call must fail loudly, never come
+     * back as "no tags" / "no digest". Both of those are indistinguishable
+     * from "nothing newer exists" to UpdatePlanner, and a no-op in an
+     * --apply run feeds the stale-PR sweep, which closes the open PR and
+     * then blocks that same value forever as SKIPPED_REJECTED. Confirmed
+     * live on the deneb server deployment: ghcr.io/lscr.io answered 429 on
+     * every 06:00 UTC scheduled run, and real sonarr (#696) and radarr
+     * (#701) digest-refresh PRs were closed "already up to date on main"
+     * the morning after being opened, while main was still on the old
+     * digest. Throwing here makes it a per-dependency planning FAILED
+     * instead (see UpdatePlanner.plan / ScanService).
+     */
+    private static void requireSuccess(HttpStatusCode status, String url) {
+        if (!status.is2xxSuccessful()) {
+            throw new IllegalStateException("GET " + url + " returned " + status.value());
+        }
     }
 
     /**

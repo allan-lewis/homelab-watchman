@@ -38,8 +38,10 @@ public class ScheduledScanRunner {
         try {
             repoRoot = archiveProvisioner.provision();
             ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
-            log.info("Scheduled scan finished: {} candidates, {} PR(s) opened",
-                    result.candidates().size(), result.prsOpened());
+            result.planFailures().forEach((candidate, message) ->
+                    log.warn("Could not resolve {} - left untouched this run: {}", candidate.identifier(), message));
+            log.info("Scheduled scan finished: {} candidates, {} failed to resolve, {} PR(s) opened",
+                    result.candidates().size(), result.planFailures().size(), result.prsOpened());
         } catch (Exception e) {
             log.error("Scheduled scan failed", e);
         } finally {

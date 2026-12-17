@@ -8,7 +8,9 @@ import com.allanlewis.homelabwatchman.resolve.TerraformRegistryClient;
 import com.allanlewis.homelabwatchman.scan.CandidateDependency;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -41,12 +43,22 @@ public class UpdatePlanner {
         this.terraformRegistryClient = terraformRegistryClient;
     }
 
-    public List<ProposedUpdate> plan(List<CandidateDependency> candidates) {
+    /**
+     * One candidate's resolver failing (registry 429, GitHub outage, ...)
+     * is recorded against that candidate and planning carries on for the
+     * rest - it must never surface as "no update", see PlanResult.
+     */
+    public PlanResult plan(List<CandidateDependency> candidates) {
         List<ProposedUpdate> updates = new ArrayList<>();
+        Map<CandidateDependency, String> failures = new LinkedHashMap<>();
         for (CandidateDependency candidate : candidates) {
-            planOne(candidate).ifPresent(updates::add);
+            try {
+                planOne(candidate).ifPresent(updates::add);
+            } catch (RuntimeException e) {
+                failures.put(candidate, e.getMessage());
+            }
         }
-        return updates;
+        return new PlanResult(updates, failures);
     }
 
     private Optional<ProposedUpdate> planOne(CandidateDependency candidate) {

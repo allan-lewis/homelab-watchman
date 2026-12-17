@@ -23,6 +23,7 @@ public interface ScanListener {
             List<CandidateDependency> candidates,
             Map<CandidateDependency, ProposedUpdate> byCandidate,
             List<ProposedUpdate> updates,
+            Map<CandidateDependency, String> planFailures,
             boolean apply) {
     }
 

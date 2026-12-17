@@ -74,19 +74,25 @@ public class ScanCommand implements CommandLineRunner, ScanListener {
             List<CandidateDependency> candidates,
             Map<CandidateDependency, ProposedUpdate> byCandidate,
             List<ProposedUpdate> updates,
+            Map<CandidateDependency, String> planFailures,
             boolean apply) {
         System.out.println(candidates.size() + " dependencies in scope");
         for (CandidateDependency candidate : candidates) {
+            if (planFailures.containsKey(candidate)) {
+                System.out.printf("%-30s FAILED - %s%n", candidate.identifier(), planFailures.get(candidate));
+                continue;
+            }
             printLine(candidate, byCandidate.get(candidate), verbose);
         }
 
         long versionBumps = updates.stream().filter(u -> u.kind() == UpdateKind.VERSION_BUMP).count();
         long digestRefreshes = updates.stream().filter(u -> u.kind() == UpdateKind.DIGEST_REFRESH).count();
-        long noOps = candidates.size() - updates.size();
+        long noOps = candidates.size() - updates.size() - planFailures.size();
 
         System.out.println();
-        System.out.printf("%d version bump(s), %d digest refresh(es), %d up to date%n",
+        System.out.printf("%d version bump(s), %d digest refresh(es), %d up to date",
                 versionBumps, digestRefreshes, noOps);
+        System.out.println(planFailures.isEmpty() ? "" : ", " + planFailures.size() + " FAILED (left untouched)");
 
         if (!apply && !updates.isEmpty()) {
             System.out.println("Pass --apply to draft PR text and open/update PRs for these updates.");

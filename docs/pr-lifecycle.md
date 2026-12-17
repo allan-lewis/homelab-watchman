@@ -76,6 +76,17 @@ twingate/connector: closed 1 stale PR(s) - already up to date.
 
 A second, separate real case found the matching gap on the branch side: a batch of PRs closed directly via the GitHub API (outside this sweep, outside `apply()` entirely) during the digest-normalization bug investigation left 10 orphaned `watchman/*` branches behind indefinitely, since neither cleanup sweep covers "PR closed, not merged, not through this code path." Those were deleted by hand; the fix above only guarantees *this* sweep's own closures clean up after themselves going forward, not closures from outside the tool.
 
+#### A failed lookup is not a no-op
+
+"No-op" has to mean the planner *looked and found nothing*, never "the planner couldn't look". Until this was fixed, `DefaultOciRegistryClient` turned any non-2xx registry response into an empty result (no tags / no digest), which `UpdatePlanner` couldn't tell apart from "nothing newer exists". In an `--apply` run that fed straight into this sweep.
+
+**Real incident, on the deneb server deployment (Dec 12–17, 2026):** ghcr.io and lscr.io answered `429 Too Many Requests` 15–17 times on *every* 06:00 UTC scheduled run (anonymous pull tokens, shared public IP; the same scans run by hand mid-morning never got a single 429). The HTTP client retries a 429 once; when the retry also failed, the dependency silently became a no-op. Results:
+- sonarr digest-refresh PR #696 was opened by one run and closed by the next with "already up to date on main" while main was still on the old digest; radarr #701 the same two days later.
+- Because those were closed-unmerged watchman PRs, the very same digests were then permanently `SKIPPED_REJECTED` (see the rejection section below) - the false close blocked the real update too.
+- plex, lidarr, prowlarr and bazarr never showed as updates on any of the six server runs, despite Renovate having open PRs for all of them.
+
+Fix: the registry client now throws on any non-2xx, `UpdatePlanner.plan()` records a per-dependency failure (returned in `PlanResult.failures()`) instead of aborting the whole run, and `ScanService` excludes failed dependencies from this sweep and from persisted state/outcomes. Regression tests: `DefaultOciRegistryClientTest`, `UpdatePlannerTest.oneCandidateFailingToResolveIsRecordedAndDoesNotStopTheRest`, `ScanServiceTest.aCandidateThatFailedToResolveIsNeverTreatedAsUpToDate`. The two wrongly-closed PRs were recovered by restoring their branches at their original head commits and reopening them, with a correcting comment.
+
 Both sweeps wrap each dependency in its own try/catch — a transient failure in cleanup for one dependency doesn't stop the sweep for the rest, or block the reconcile loop that follows.
 
 ## What "rejection" actually means, precisely

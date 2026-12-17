@@ -29,7 +29,7 @@ class ScheduledScanRunnerTest {
         Path repoRoot = Path.of("/tmp/extracted");
         when(archiveProvisioner.provision()).thenReturn(repoRoot);
         when(scanService.run(eq(repoRoot), eq(true), eq(null), any()))
-                .thenReturn(new ScanResult(List.of(), Map.of(), List.of(), Map.of(), 0, new ScanRun()));
+                .thenReturn(new ScanResult(List.of(), Map.of(), List.of(), Map.of(), Map.of(), 0, new ScanRun()));
 
         runner.runScheduledScan();
 

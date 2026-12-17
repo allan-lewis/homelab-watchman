@@ -15,6 +15,7 @@ import com.allanlewis.homelabwatchman.metrics.ScanMetricsRecorder;
 import com.allanlewis.homelabwatchman.persist.DependencyStateWriter;
 import com.allanlewis.homelabwatchman.persist.ScanRunOutcomeWriter;
 import com.allanlewis.homelabwatchman.persist.ScanRunRepository;
+import com.allanlewis.homelabwatchman.plan.PlanResult;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
 import com.allanlewis.homelabwatchman.plan.UpdatePlanner;
@@ -62,7 +63,7 @@ class ScanServiceTest {
     @Test
     void onlyFilterScopesCandidatesToTheMatchingIdentifier() {
         when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA, candidateB));
-        when(updatePlanner.plan(any())).thenReturn(List.of());
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(), Map.of()));
 
         ScanResult result = scanService.run(repoRoot, false, "a/a", ScanListener.NO_OP);
 
@@ -74,7 +75,7 @@ class ScanServiceTest {
         ProposedUpdate update = new ProposedUpdate(
                 candidateA, UpdateKind.VERSION_BUMP, "a/a:1.0.0", "a/a:1.1.0", null, null, "1.1.0");
         when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA));
-        when(updatePlanner.plan(any())).thenReturn(List.of(update));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(update), Map.of()));
 
         scanService.run(repoRoot, false, null, ScanListener.NO_OP);
 
@@ -94,7 +95,7 @@ class ScanServiceTest {
         PrOutcome actual = new PrOutcome(PrOutcome.Status.CREATED, "https://example/pr/1");
 
         when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA));
-        when(updatePlanner.plan(any())).thenReturn(List.of(update));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(update), Map.of()));
         when(pullRequestClient.cleanupMergedBranches()).thenReturn(0);
         when(pullRequestClient.checkStatus(repoRoot, update)).thenReturn(predicted);
         when(prTextGenerator.generate(update)).thenReturn(text);
@@ -122,7 +123,7 @@ class ScanServiceTest {
         PrOutcome predictedB = new PrOutcome(PrOutcome.Status.UNCHANGED, "https://example/pr/2");
 
         when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA, candidateB));
-        when(updatePlanner.plan(any())).thenReturn(List.of(updateA, updateB));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(updateA, updateB), Map.of()));
         when(pullRequestClient.cleanupMergedBranches()).thenReturn(0);
         when(pullRequestClient.checkStatus(repoRoot, updateA)).thenThrow(new RuntimeException("boom"));
         when(pullRequestClient.checkStatus(repoRoot, updateB)).thenReturn(predictedB);
@@ -131,5 +132,27 @@ class ScanServiceTest {
 
         assertThat(result.prOutcomes()).containsEntry(candidateB, predictedB);
         assertThat(result.prOutcomes()).doesNotContainKey(candidateA);
+    }
+
+    @Test
+    void aCandidateThatFailedToResolveIsNeverTreatedAsUpToDate() {
+        // Regression test for the deneb incident: a registry 429 used to
+        // surface as "no update", which made the stale-PR sweep close real
+        // open PRs (sonarr #696, radarr #701) and then block those digests
+        // as SKIPPED_REJECTED. A failed candidate must be skipped by the
+        // sweep and left out of persisted state entirely, while a genuinely
+        // up-to-date candidate in the same run is still swept as before.
+        when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA, candidateB));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(
+                List.of(), Map.of(candidateA, "GET https://ghcr.io/v2/a/a/manifests/1.0.0 returned 429")));
+        when(pullRequestClient.cleanupMergedBranches()).thenReturn(0);
+
+        ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
+
+        verify(pullRequestClient, never()).closeStalePrs(candidateA);
+        verify(pullRequestClient).closeStalePrs(candidateB);
+        verify(dependencyStateWriter).save(List.of(candidateB), Map.of(), Map.of());
+        verify(scanRunOutcomeWriter).save(any(), eq(List.of(candidateB)), any(), any());
+        assertThat(result.planFailures()).containsOnlyKeys(candidateA);
     }
 }

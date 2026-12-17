@@ -11,6 +11,7 @@ public record ScanResult(
         List<CandidateDependency> candidates,
         Map<CandidateDependency, ProposedUpdate> byCandidate,
         List<ProposedUpdate> updates,
+        Map<CandidateDependency, String> planFailures,
         Map<CandidateDependency, PrOutcome> prOutcomes,
         int prsOpened,
         ScanRun scanRun) {

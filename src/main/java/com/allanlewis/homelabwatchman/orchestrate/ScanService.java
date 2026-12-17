@@ -7,6 +7,7 @@ import com.allanlewis.homelabwatchman.persist.DependencyStateWriter;
 import com.allanlewis.homelabwatchman.persist.ScanRun;
 import com.allanlewis.homelabwatchman.persist.ScanRunOutcomeWriter;
 import com.allanlewis.homelabwatchman.persist.ScanRunRepository;
+import com.allanlewis.homelabwatchman.plan.PlanResult;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
 import com.allanlewis.homelabwatchman.plan.UpdatePlanner;
@@ -71,10 +72,20 @@ public class ScanService {
                 .filter(c -> only == null || c.identifier().equals(only))
                 .toList();
 
-        List<ProposedUpdate> updates = updatePlanner.plan(candidates);
+        PlanResult plan = updatePlanner.plan(candidates);
+        List<ProposedUpdate> updates = plan.updates();
+        Map<CandidateDependency, String> planFailures = plan.failures();
         Map<CandidateDependency, ProposedUpdate> byCandidate = ProposedUpdate.index(updates);
 
-        listener.planned(candidates, byCandidate, updates, apply);
+        // Everything downstream that would read "no update" as "up to date"
+        // (stale-PR sweep, persisted state/outcomes) only ever sees
+        // candidates that were actually resolved - a failed one has no
+        // answer this run, so it's left exactly as it was.
+        List<CandidateDependency> resolved = candidates.stream()
+                .filter(c -> !plan.failed(c))
+                .toList();
+
+        listener.planned(candidates, byCandidate, updates, planFailures, apply);
 
         Map<CandidateDependency, PrOutcome> prOutcomes = Map.of();
         int prsOpened = 0;
@@ -87,7 +98,7 @@ public class ScanService {
                 listener.branchCleanupFailed(e.getMessage());
             }
 
-            closeStalePrsForNoOpCandidates(candidates, byCandidate, listener);
+            closeStalePrsForNoOpCandidates(resolved, byCandidate, listener);
 
             if (!updates.isEmpty()) {
                 prOutcomes = reconcileAll(repoRoot, updates, listener);
@@ -97,14 +108,14 @@ public class ScanService {
             }
         }
 
-        dependencyStateWriter.save(candidates, byCandidate, prOutcomes);
+        dependencyStateWriter.save(resolved, byCandidate, prOutcomes);
 
         scanRun.setFinishedAt(Instant.now());
         scanRun.setCandidatesFound(candidates.size());
         scanRun.setPrsOpened(prsOpened);
         scanRunRepository.save(scanRun);
 
-        scanRunOutcomeWriter.save(scanRun, candidates, byCandidate, prOutcomes);
+        scanRunOutcomeWriter.save(scanRun, resolved, byCandidate, prOutcomes);
 
         Map<UpdateKind, Long> countsByKind = updates.stream()
                 .collect(Collectors.groupingBy(ProposedUpdate::kind, Collectors.counting()));
@@ -112,7 +123,7 @@ public class ScanService {
         metricsRecorder.recordPrsOpened(prsOpened);
         metricsRecorder.writeTo(metricsOutputPath);
 
-        return new ScanResult(candidates, byCandidate, updates, prOutcomes, prsOpened, scanRun);
+        return new ScanResult(candidates, byCandidate, updates, planFailures, prOutcomes, prsOpened, scanRun);
     }
 
     private void closeStalePrsForNoOpCandidates(
