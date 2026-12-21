@@ -58,7 +58,8 @@ system packages covered it; don't re-add one without a real reason.
 ## Status as of this writing
 
 **Fully built and live-verified against the real `allans-home-lab`
-repo**: all five extractors (including `linux/` compose-style image refs), all three resolver ecosystems (OCI
+repo**: all six extractors (including `linux/` compose-style image refs and the
+`linux/` Ansible node_exporter pin), all three resolver ecosystems (OCI
 registries, GitHub releases, Terraform registry), persistence, metrics,
 AI drafting (now including real release-notes/changelog links for OCI
 version bumps, not just GitHub-release-backed deps - see

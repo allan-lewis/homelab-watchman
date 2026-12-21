@@ -61,6 +61,14 @@ extraction pattern and knows nothing about the others:
   `nixos/profiles/immich/default.nix`.
 - `AuthentikVersionExtractor` — the `authentikVersion` let-binding in
   `nixos/profiles/authentik/default.nix`.
+- `NodeExporterVersionExtractor` — `node_exporter_version: "X.Y.Z"` in
+  `linux/ansible/roles/linux_services/defaults/main.yaml`, tracking
+  prometheus/node_exporter GitHub releases. The pin is bare (the role's
+  download URL adds its own `v`), so `UpdatePlanner.matchVPrefix()` strips
+  the release tag's `v` before comparing/writing. It also hands over the
+  whole matched line as `CandidateDependency.sourceText`, so the edit
+  replaces only that line - not every `1.10.2` in a defaults file. NixOS
+  hosts get node_exporter from nixpkgs and aren't tracked.
 - `TerraformProviderExtractor` — `version = ">= X.Y.Z"` floor constraints
   inside any `required_providers` block in any `.tf` file. Deliberately
   never touches `.terraform.lock.hcl` — see its own javadoc and

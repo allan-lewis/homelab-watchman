@@ -99,4 +99,24 @@ class GitHubPullRequestClientTest {
         verify(api, never()).createPr(any(), any(), any(), any());
         verify(api, never()).updatePr(anyLong(), any(), any());
     }
+
+    @Test
+    void aSourceTextEditLeavesOtherCopiesOfTheVersionStringAlone() {
+        CandidateDependency c = new CandidateDependency("prometheus/node_exporter",
+                repoRoot.resolve("linux/defaults/main.yaml"), "1.10.2", null, Ecosystem.GITHUB_RELEASE,
+                "node_exporter_version:  \"1.10.2\"");
+        ProposedUpdate u = new ProposedUpdate(c, UpdateKind.VERSION_BUMP,
+                "node_exporter_version:  \"1.10.2\"", "node_exporter_version:  \"1.13.1\"", null, null, "1.13.1");
+        String branch = "watchman/version-bump/prometheus-node-exporter";
+        when(api.getBranchSha("main")).thenReturn("base");
+        when(api.findOpenPrByBranch(any())).thenReturn(Optional.empty());
+        when(api.getFileContent("linux/defaults/main.yaml", branch)).thenReturn(Optional.of(new GitHubApi.FileContent(
+                "node_exporter_version:  \"1.10.2\"\nsome_other_tool_version: \"1.10.2\"\n", "s")));
+        when(api.createPr(eq(branch), eq("main"), any(), any())).thenReturn(pr(50));
+
+        client.apply(repoRoot, UpdateGroup.of(List.of(u)).getFirst(), new PrText("t", "b"));
+
+        verify(api).putFileContent("linux/defaults/main.yaml", branch,
+                "node_exporter_version:  \"1.13.1\"\nsome_other_tool_version: \"1.10.2\"\n", "s", "t");
+    }
 }

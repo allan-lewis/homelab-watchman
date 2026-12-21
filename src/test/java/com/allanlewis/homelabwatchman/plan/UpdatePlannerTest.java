@@ -122,4 +122,39 @@ class UpdatePlannerTest {
         assertThat(result.updates()).singleElement()
                 .satisfies(u -> assertThat(u.candidate()).isEqualTo(fine));
     }
+
+    @Test
+    void stripsTheReleaseTagsVWhenThePinnedValueIsBare() {
+        assertThat(UpdatePlanner.matchVPrefix("v1.13.1", "1.10.2")).isEqualTo("1.13.1");
+        assertThat(UpdatePlanner.matchVPrefix("v4.0.1", "v3.4.3")).isEqualTo("v4.0.1");
+        assertThat(UpdatePlanner.matchVPrefix("2026.11.1", "2026.11.0")).isEqualTo("2026.11.1");
+    }
+
+    @Test
+    void aSourceTextBackedReleaseBumpEditsOnlyThatLineWithABareVersion() {
+        GitHubReleaseClient releases = mock(GitHubReleaseClient.class);
+        when(releases.latestRelease("prometheus", "node_exporter")).thenReturn(Optional.of(
+                new GitHubReleaseClient.Release("v1.13.1", "notes", "https://example/v1.13.1")));
+        UpdatePlanner releasePlanner = new UpdatePlanner(null, releases, null);
+        CandidateDependency candidate = new CandidateDependency("prometheus/node_exporter", Path.of("main.yaml"),
+                "1.10.2", null, Ecosystem.GITHUB_RELEASE, "node_exporter_version:  \"1.10.2\"");
+
+        ProposedUpdate update = releasePlanner.plan(List.of(candidate)).updates().getFirst();
+
+        assertThat(update.oldText()).isEqualTo("node_exporter_version:  \"1.10.2\"");
+        assertThat(update.newText()).isEqualTo("node_exporter_version:  \"1.13.1\"");
+        assertThat(update.newBareVersion()).isEqualTo("1.13.1");
+    }
+
+    @Test
+    void aBarePinAlreadyOnTheLatestVTagIsUpToDate() {
+        GitHubReleaseClient releases = mock(GitHubReleaseClient.class);
+        when(releases.latestRelease("prometheus", "node_exporter")).thenReturn(Optional.of(
+                new GitHubReleaseClient.Release("v1.13.1", null, null)));
+        UpdatePlanner releasePlanner = new UpdatePlanner(null, releases, null);
+        CandidateDependency candidate = new CandidateDependency("prometheus/node_exporter", Path.of("main.yaml"),
+                "1.13.1", null, Ecosystem.GITHUB_RELEASE, "node_exporter_version: \"1.13.1\"");
+
+        assertThat(releasePlanner.plan(List.of(candidate)).updates()).isEmpty();
+    }
 }

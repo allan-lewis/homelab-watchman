@@ -46,7 +46,11 @@ public class DependencyStateWriter {
             state.setIdentifier(candidate.identifier());
             state.setFile(file);
             state.setCurrentValue(current);
-            state.setLatestKnownValue(update != null ? update.newText() : current);
+            // A sourceText-backed edit's newText is a whole line, not a
+            // value - persist the bare version so it lines up with current.
+            String latest = update == null ? current
+                    : candidate.sourceText() != null ? update.newBareVersion() : update.newText();
+            state.setLatestKnownValue(latest);
             state.setUpdateKind(update != null ? update.kind() : null);
             state.setLastCheckedAt(now);
 

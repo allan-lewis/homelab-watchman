@@ -175,9 +175,32 @@ public class UpdatePlanner {
         String[] ownerRepo = candidate.identifier().split("/", 2);
 
         return gitHubReleaseClient.latestRelease(ownerRepo[0], ownerRepo[1])
+                .map(release -> new GitHubReleaseClient.Release(
+                        matchVPrefix(release.tag(), candidate.currentValue()), release.notes(), release.url()))
                 .filter(release -> !release.tag().equals(candidate.currentValue()))
-                .map(release -> new ProposedUpdate(candidate, UpdateKind.VERSION_BUMP,
-                        describeCurrent(candidate), release.tag(), release.url(), release.notes(), release.tag()));
+                .map(release -> {
+                    // sourceText (when the extractor gives one) narrows the
+                    // edit to that exact text instead of every occurrence of
+                    // the bare version in the file - see CandidateDependency.
+                    String oldText = candidate.sourceText() != null ? candidate.sourceText() : describeCurrent(candidate);
+                    String newText = candidate.sourceText() != null
+                            ? candidate.sourceText().replace(candidate.currentValue(), release.tag())
+                            : release.tag();
+                    return new ProposedUpdate(candidate, UpdateKind.VERSION_BUMP,
+                            oldText, newText, release.url(), release.notes(), release.tag());
+                });
+    }
+
+    /**
+     * Writes the new version in the same form as the pinned one. A release
+     * tag of "v1.13.1" against a bare pin of "1.10.2" (node_exporter, whose
+     * Ansible URL template adds its own "v") must be written as "1.13.1" -
+     * written verbatim, the download URL would become ".../vv1.13.1/...".
+     * A "v"-pinned value (immich's "v3.4.3") keeps the tag as-is.
+     */
+    static String matchVPrefix(String tag, String currentValue) {
+        boolean pinnedBare = !currentValue.startsWith("v");
+        return pinnedBare && tag.matches("v\\d.*") ? tag.substring(1) : tag;
     }
 
     /**
