@@ -1,6 +1,7 @@
 package com.allanlewis.homelabwatchman.ai;
 
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
+import com.allanlewis.homelabwatchman.plan.UpdateGroup;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
 import com.allanlewis.homelabwatchman.scan.Ecosystem;
 import java.util.ArrayList;
@@ -34,6 +35,8 @@ public class ChatClientPrTextGenerator implements PrTextGenerator {
             - Title: both kinds have their title overwritten afterward by
               deterministic code - write any reasonable title here, it
               won't be used.
+            - If more than one file is listed, mention briefly that the
+              same update is applied to each of them.
             - Body: 2-4 plain sentences. State what changed, note the risk
               implied by the update kind (digest refresh = routine rebuild
               of the same version, low risk; version bump = a real version
@@ -70,9 +73,10 @@ public class ChatClientPrTextGenerator implements PrTextGenerator {
     }
 
     @Override
-    public PrText generate(ProposedUpdate update) {
+    public PrText generate(UpdateGroup group) {
+        ProposedUpdate update = group.primary();
         PrText text = chatClient.prompt()
-                .user(buildUserPrompt(update))
+                .user(buildUserPrompt(group))
                 .call()
                 .entity(PrText.class);
 
@@ -102,12 +106,21 @@ public class ChatClientPrTextGenerator implements PrTextGenerator {
         return "chore(deps): bump " + update.candidate().identifier() + " to " + update.newBareVersion();
     }
 
-    private String buildUserPrompt(ProposedUpdate update) {
+    static String buildUserPrompt(UpdateGroup group) {
+        ProposedUpdate update = group.primary();
         StringBuilder prompt = new StringBuilder();
-        prompt.append("Dependency: ").append(update.candidate().identifier()).append('\n');
-        prompt.append("Update kind: ").append(update.kind()).append('\n');
-        prompt.append("Old: ").append(update.oldText()).append('\n');
-        prompt.append("New: ").append(update.newText()).append('\n');
+        prompt.append("Dependency: ").append(group.identifier()).append('\n');
+        prompt.append("Update kind: ").append(group.kind()).append('\n');
+        if (group.files().size() > 1) {
+            prompt.append("Files changed (").append(group.files().size()).append("):\n");
+            for (ProposedUpdate member : group.members()) {
+                prompt.append("- ").append(member.file().getFileName())
+                        .append(": ").append(member.oldText()).append(" -> ").append(member.newText()).append('\n');
+            }
+        } else {
+            prompt.append("Old: ").append(update.oldText()).append('\n');
+            prompt.append("New: ").append(update.newText()).append('\n');
+        }
 
         if (update.kind() == UpdateKind.DIGEST_REFRESH) {
             prompt.append("Short digest: ").append(update.newDigestShort()).append('\n');
@@ -126,7 +139,7 @@ public class ChatClientPrTextGenerator implements PrTextGenerator {
         return prompt.toString();
     }
 
-    private void appendReleaseInfo(StringBuilder prompt, ProposedUpdate update) {
+    private static void appendReleaseInfo(StringBuilder prompt, ProposedUpdate update) {
         String url = update.releaseNotesUrl();
         String notes = update.releaseNotes();
 

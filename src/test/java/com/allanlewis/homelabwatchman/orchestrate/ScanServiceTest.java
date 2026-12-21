@@ -17,6 +17,7 @@ import com.allanlewis.homelabwatchman.persist.ScanRunOutcomeWriter;
 import com.allanlewis.homelabwatchman.persist.ScanRunRepository;
 import com.allanlewis.homelabwatchman.plan.PlanResult;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
+import com.allanlewis.homelabwatchman.plan.UpdateGroup;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
 import com.allanlewis.homelabwatchman.plan.UpdatePlanner;
 import com.allanlewis.homelabwatchman.scan.CandidateDependency;
@@ -97,16 +98,17 @@ class ScanServiceTest {
         when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA));
         when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(update), Map.of()));
         when(pullRequestClient.cleanupMergedBranches()).thenReturn(0);
-        when(pullRequestClient.checkStatus(repoRoot, update)).thenReturn(predicted);
-        when(prTextGenerator.generate(update)).thenReturn(text);
-        when(pullRequestClient.apply(repoRoot, update, text)).thenReturn(actual);
+        UpdateGroup group = single(update);
+        when(pullRequestClient.checkStatus(repoRoot, group)).thenReturn(predicted);
+        when(prTextGenerator.generate(group)).thenReturn(text);
+        when(pullRequestClient.apply(repoRoot, group, text)).thenReturn(actual);
 
         ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
 
         InOrder order = inOrder(pullRequestClient, dependencyStateWriter, scanRunRepository, scanRunOutcomeWriter);
         order.verify(pullRequestClient).cleanupMergedBranches();
-        order.verify(pullRequestClient).checkStatus(repoRoot, update);
-        order.verify(pullRequestClient).apply(repoRoot, update, text);
+        order.verify(pullRequestClient).checkStatus(repoRoot, group);
+        order.verify(pullRequestClient).apply(repoRoot, group, text);
         order.verify(dependencyStateWriter).save(any(), any(), any());
         order.verify(scanRunRepository).save(any());
         order.verify(scanRunOutcomeWriter).save(eq(result.scanRun()), any(), any(), any());
@@ -125,8 +127,8 @@ class ScanServiceTest {
         when(extractor.extract(repoRoot)).thenReturn(List.of(candidateA, candidateB));
         when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(updateA, updateB), Map.of()));
         when(pullRequestClient.cleanupMergedBranches()).thenReturn(0);
-        when(pullRequestClient.checkStatus(repoRoot, updateA)).thenThrow(new RuntimeException("boom"));
-        when(pullRequestClient.checkStatus(repoRoot, updateB)).thenReturn(predictedB);
+        when(pullRequestClient.checkStatus(repoRoot, single(updateA))).thenThrow(new RuntimeException("boom"));
+        when(pullRequestClient.checkStatus(repoRoot, single(updateB))).thenReturn(predictedB);
 
         ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
 
@@ -149,10 +151,76 @@ class ScanServiceTest {
 
         ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
 
-        verify(pullRequestClient, never()).closeStalePrs(candidateA);
-        verify(pullRequestClient).closeStalePrs(candidateB);
+        verify(pullRequestClient, never()).closeStalePrs("a/a");
+        verify(pullRequestClient).closeStalePrs("b/b");
         verify(dependencyStateWriter).save(List.of(candidateB), Map.of(), Map.of());
         verify(scanRunOutcomeWriter).save(any(), eq(List.of(candidateB)), any(), any());
         assertThat(result.planFailures()).containsOnlyKeys(candidateA);
+    }
+
+    // The same image pinned in two files - the real case is
+    // docker.io/allanelewis/homelab-metrics in a NixOS module and in the
+    // linux tree's compose template.
+    private final CandidateDependency metricsNix = new CandidateDependency(
+            "docker.io/x/metrics", Path.of("nixos/metrics.nix"), "v2", "sha256:new", Ecosystem.OCI_IMAGE);
+    private final CandidateDependency metricsCompose = new CandidateDependency(
+            "docker.io/x/metrics", Path.of("linux/metrics.compose.yaml.j2"), "v1", "sha256:old", Ecosystem.OCI_IMAGE);
+
+    @Test
+    void anUpToDateCopyInOneFileDoesNotCloseThePrStillBumpingAnother() {
+        ProposedUpdate composeBump = new ProposedUpdate(metricsCompose, UpdateKind.VERSION_BUMP,
+                "docker.io/x/metrics:v1@sha256:old", "docker.io/x/metrics:v2@sha256:new", null, null, "v2");
+        PrOutcome predicted = new PrOutcome(PrOutcome.Status.UNCHANGED, "https://example/pr/9");
+
+        when(extractor.extract(repoRoot)).thenReturn(List.of(metricsNix, metricsCompose));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(composeBump), Map.of()));
+        when(pullRequestClient.checkStatus(repoRoot, single(composeBump))).thenReturn(predicted);
+
+        ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
+
+        verify(pullRequestClient, never()).closeStalePrs(any());
+        verify(pullRequestClient).checkStatus(repoRoot, single(composeBump));
+        assertThat(result.prOutcomes()).containsOnlyKeys(metricsCompose);
+    }
+
+    @Test
+    void twoLaggingFilesForOneIdentifierAreReconciledAsOnePr() {
+        CandidateDependency nixBehind = new CandidateDependency(
+                "docker.io/x/metrics", Path.of("nixos/metrics.nix"), "v1", "sha256:old", Ecosystem.OCI_IMAGE);
+        ProposedUpdate nixBump = new ProposedUpdate(nixBehind, UpdateKind.VERSION_BUMP,
+                "docker.io/x/metrics:v1@sha256:old", "docker.io/x/metrics:v2@sha256:new", null, null, "v2");
+        ProposedUpdate composeBump = new ProposedUpdate(metricsCompose, UpdateKind.VERSION_BUMP,
+                "docker.io/x/metrics:v1@sha256:old", "docker.io/x/metrics:v2@sha256:new", null, null, "v2");
+        UpdateGroup group = UpdateGroup.of(List.of(nixBump, composeBump)).get(0);
+        PrText text = new PrText("title", "body");
+        PrOutcome created = new PrOutcome(PrOutcome.Status.CREATED, "https://example/pr/10");
+
+        when(extractor.extract(repoRoot)).thenReturn(List.of(nixBehind, metricsCompose));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(nixBump, composeBump), Map.of()));
+        when(pullRequestClient.checkStatus(repoRoot, group)).thenReturn(created);
+        when(prTextGenerator.generate(group)).thenReturn(text);
+        when(pullRequestClient.apply(repoRoot, group, text)).thenReturn(created);
+
+        ScanResult result = scanService.run(repoRoot, true, null, ScanListener.NO_OP);
+
+        assertThat(group.members()).containsExactly(nixBump, composeBump);
+        verify(pullRequestClient).apply(repoRoot, group, text);
+        assertThat(result.prOutcomes()).containsEntry(nixBehind, created).containsEntry(metricsCompose, created);
+        assertThat(result.prsOpened()).isEqualTo(1);
+    }
+
+    @Test
+    void oneCopyFailingToResolveLeavesTheWholeIdentifierUntouchedBySweep() {
+        when(extractor.extract(repoRoot)).thenReturn(List.of(metricsNix, metricsCompose));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(
+                List.of(), Map.of(metricsCompose, "GET ... returned 429")));
+
+        scanService.run(repoRoot, true, null, ScanListener.NO_OP);
+
+        verify(pullRequestClient, never()).closeStalePrs(any());
+    }
+
+    private static UpdateGroup single(ProposedUpdate update) {
+        return UpdateGroup.of(List.of(update)).get(0);
     }
 }

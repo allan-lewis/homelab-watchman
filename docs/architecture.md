@@ -51,6 +51,12 @@ extraction pattern and knows nothing about the others:
 
 - `NixImageRefExtractor` — regex over every `.nix` file for
   `image = "registry/repo:tag@sha256:digest"`.
+- `LinuxComposeImageRefExtractor` — the compose/YAML form,
+  `image: "registry/repo:tag@sha256:digest"` (quoted or not), in
+  `*.yaml`/`*.yml`/`*.yaml.j2`/`*.yml.j2` files under `linux/` only - e.g.
+  the homelab-metrics container the Ansible `linux_services` role deploys.
+  Deliberately not repo-wide (`appliance/` is out of scope). Templated
+  `{{ ... }}` values and untagged refs don't match.
 - `ImmichVersionExtractor` — the `immichVersion` let-binding in
   `nixos/profiles/immich/default.nix`.
 - `AuthentikVersionExtractor` — the `authentikVersion` let-binding in
@@ -244,7 +250,9 @@ immunity a different way - see `provision`, above.
 
 `GitHubPullRequestClient` implements the idempotent lifecycle in
 [pr-lifecycle.md](pr-lifecycle.md): one stable branch per (identifier,
-kind), `checkStatus()`/`apply()` split so AI drafting only happens when
+kind) - working on a `plan.UpdateGroup` (every lagging file for one
+identifier, one commit per file on that one branch) rather than a single
+`ProposedUpdate`, `checkStatus()`/`apply()` split so AI drafting only happens when
 something will actually change, cross-kind supersession, and two cleanup
 sweeps (merged-branch deletion, stale-PR closure for no-op candidates)
 that run independently of whatever's currently pending.

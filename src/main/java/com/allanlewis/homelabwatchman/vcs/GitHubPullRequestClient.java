@@ -2,8 +2,8 @@ package com.allanlewis.homelabwatchman.vcs;
 
 import com.allanlewis.homelabwatchman.ai.PrText;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
+import com.allanlewis.homelabwatchman.plan.UpdateGroup;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
-import com.allanlewis.homelabwatchman.scan.CandidateDependency;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome.Status;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,21 +25,26 @@ public class GitHubPullRequestClient implements PullRequestClient {
     }
 
     @Override
-    public PrOutcome checkStatus(Path repoRoot, ProposedUpdate update) {
-        String branch = branchName(update.candidate().identifier(), update.kind());
-        String relativePath = repoRoot.relativize(update.file()).toString();
+    public PrOutcome checkStatus(Path repoRoot, UpdateGroup group) {
+        group.requireSingleTarget();
+        String branch = branchName(group.identifier(), group.kind());
 
         Optional<GitHubApi.PullRequest> openPr = api.findOpenPrByBranch(branch);
         if (openPr.isPresent()) {
-            boolean alreadyCurrent = api.getFileContent(relativePath, branch)
-                    .map(f -> f.content().contains(update.newText()))
-                    .orElse(false);
+            // Every lagging file has to already carry its new text on the
+            // branch - a PR that covers only some of them (e.g. opened
+            // before a second file started pinning this identifier) is
+            // UPDATED, not UNCHANGED.
+            boolean alreadyCurrent = group.members().stream().allMatch(member ->
+                    api.getFileContent(relativePath(repoRoot, member), branch)
+                            .map(f -> f.content().contains(member.newText()))
+                            .orElse(false));
             return alreadyCurrent
                     ? new PrOutcome(Status.UNCHANGED, openPr.get().htmlUrl())
                     : new PrOutcome(Status.UPDATED, openPr.get().htmlUrl());
         }
 
-        if (wasPreviouslyRejected(branch, update)) {
+        if (wasPreviouslyRejected(branch, group.primary())) {
             return new PrOutcome(Status.SKIPPED_REJECTED, null);
         }
 
@@ -48,12 +53,12 @@ public class GitHubPullRequestClient implements PullRequestClient {
 
     /** Only call when checkStatus() returned CREATED or UPDATED. */
     @Override
-    public PrOutcome apply(Path repoRoot, ProposedUpdate update, PrText text) {
-        String branch = branchName(update.candidate().identifier(), update.kind());
-        String relativePath = repoRoot.relativize(update.file()).toString();
+    public PrOutcome apply(Path repoRoot, UpdateGroup group, PrText text) {
+        group.requireSingleTarget();
+        String branch = branchName(group.identifier(), group.kind());
 
         Optional<GitHubApi.PullRequest> openPr = api.findOpenPrByBranch(branch);
-        resetBranchToBaseAndApplyEdit(branch, relativePath, update, text);
+        resetBranchToBaseAndApplyEdits(repoRoot, branch, group, text);
 
         PrOutcome outcome;
         if (openPr.isPresent()) {
@@ -71,8 +76,8 @@ public class GitHubPullRequestClient implements PullRequestClient {
             outcome = new PrOutcome(Status.CREATED, pr.htmlUrl());
         }
 
-        if (update.kind() == UpdateKind.VERSION_BUMP) {
-            supersedeDigestRefresh(update);
+        if (group.kind() == UpdateKind.VERSION_BUMP) {
+            supersedeDigestRefresh(group);
         }
 
         return outcome;
@@ -106,14 +111,14 @@ public class GitHubPullRequestClient implements PullRequestClient {
     }
 
     @Override
-    public int closeStalePrs(CandidateDependency candidate) {
+    public int closeStalePrs(String identifier) {
         int closed = 0;
         for (UpdateKind kind : UpdateKind.values()) {
-            String branch = branchName(candidate.identifier(), kind);
+            String branch = branchName(identifier, kind);
             Optional<GitHubApi.PullRequest> openPr = api.findOpenPrByBranch(branch);
             if (openPr.isPresent()) {
                 api.addComment(openPr.get().number(),
-                        "Closing: " + candidate.identifier() + " is already up to date on " + baseBranch + ".");
+                        "Closing: " + identifier + " is already up to date on " + baseBranch + ".");
                 api.closePr(openPr.get().number());
                 api.deleteBranchIfExists(branch);
                 closed++;
@@ -122,20 +127,35 @@ public class GitHubPullRequestClient implements PullRequestClient {
         return closed;
     }
 
-    private void resetBranchToBaseAndApplyEdit(String branch, String relativePath, ProposedUpdate update, PrText text) {
+    /**
+     * One commit per file, all on the freshly reset branch. Every member's
+     * oldText is checked before anything is written for that file, so a
+     * file whose content drifted from what was scanned fails loudly rather
+     * than half-applying.
+     */
+    private void resetBranchToBaseAndApplyEdits(Path repoRoot, String branch, UpdateGroup group, PrText text) {
         String baseSha = api.getBranchSha(baseBranch);
         api.createOrResetBranch(branch, baseSha);
 
-        GitHubApi.FileContent file = api.getFileContent(relativePath, branch)
-                .orElseThrow(() -> new IllegalStateException("File not found on " + baseBranch + ": " + relativePath));
+        for (Path file : group.files()) {
+            String relativePath = repoRoot.relativize(file).toString();
+            GitHubApi.FileContent content = api.getFileContent(relativePath, branch)
+                    .orElseThrow(() -> new IllegalStateException("File not found on " + baseBranch + ": " + relativePath));
 
-        if (!file.content().contains(update.oldText())) {
-            throw new IllegalStateException(
-                    "Expected text not found in " + relativePath + " on " + baseBranch + ": " + update.oldText());
+            String newContent = content.content();
+            for (ProposedUpdate member : group.membersIn(file)) {
+                if (!newContent.contains(member.oldText())) {
+                    throw new IllegalStateException(
+                            "Expected text not found in " + relativePath + " on " + baseBranch + ": " + member.oldText());
+                }
+                newContent = newContent.replace(member.oldText(), member.newText());
+            }
+            api.putFileContent(relativePath, branch, newContent, content.sha(), text.title());
         }
+    }
 
-        String newContent = file.content().replace(update.oldText(), update.newText());
-        api.putFileContent(relativePath, branch, newContent, file.sha(), text.title());
+    private static String relativePath(Path repoRoot, ProposedUpdate member) {
+        return repoRoot.relativize(member.file()).toString();
     }
 
     /**
@@ -144,10 +164,10 @@ public class GitHubPullRequestClient implements PullRequestClient {
      * replaced anyway, and once the version-bump PR merges, the
      * digest-refresh diff no longer applies. Close it with a trail.
      */
-    private void supersedeDigestRefresh(ProposedUpdate versionBump) {
-        String digestBranch = branchName(versionBump.candidate().identifier(), UpdateKind.DIGEST_REFRESH);
+    private void supersedeDigestRefresh(UpdateGroup versionBump) {
+        String digestBranch = branchName(versionBump.identifier(), UpdateKind.DIGEST_REFRESH);
         api.findOpenPrByBranch(digestBranch).ifPresent(pr -> {
-            api.addComment(pr.number(), "Superseded by a version bump to " + versionBump.newBareVersion() + ".");
+            api.addComment(pr.number(), "Superseded by a version bump to " + versionBump.primary().newBareVersion() + ".");
             api.closePr(pr.number());
         });
     }

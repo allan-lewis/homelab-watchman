@@ -4,6 +4,7 @@ import com.allanlewis.homelabwatchman.ai.PrText;
 import com.allanlewis.homelabwatchman.orchestrate.ScanListener;
 import com.allanlewis.homelabwatchman.orchestrate.ScanService;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
+import com.allanlewis.homelabwatchman.plan.UpdateGroup;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
 import com.allanlewis.homelabwatchman.plan.UpdatePlanner;
 import com.allanlewis.homelabwatchman.provision.RepoArchiveProvisioner;
@@ -114,17 +115,17 @@ public class ScanCommand implements CommandLineRunner, ScanListener {
     }
 
     @Override
-    public void stalePrsClosed(CandidateDependency candidate, int count) {
+    public void stalePrsClosed(String identifier, int count) {
         if (count > 0) {
             System.out.println();
-            System.out.println(candidate.identifier() + ": closed " + count + " stale PR(s) - already up to date.");
+            System.out.println(identifier + ": closed " + count + " stale PR(s) - already up to date.");
         }
     }
 
     @Override
-    public void stalePrCleanupFailed(CandidateDependency candidate, String message) {
+    public void stalePrCleanupFailed(String identifier, String message) {
         System.out.println();
-        System.out.println(candidate.identifier() + ": stale-PR cleanup FAILED - " + message);
+        System.out.println(identifier + ": stale-PR cleanup FAILED - " + message);
     }
 
     @Override
@@ -134,9 +135,12 @@ public class ScanCommand implements CommandLineRunner, ScanListener {
     }
 
     @Override
-    public void reconcileOutcome(ProposedUpdate update, PrOutcome predicted, PrOutcome actual, PrText text) {
+    public void reconcileOutcome(UpdateGroup group, PrOutcome predicted, PrOutcome actual, PrText text) {
         System.out.println();
-        System.out.print(update.candidate().identifier() + ": " + predicted.status());
+        System.out.print(group.identifier() + ": " + predicted.status());
+        if (group.files().size() > 1) {
+            System.out.print(" (" + group.files().size() + " files)");
+        }
 
         if (predicted.status() == PrOutcome.Status.CREATED || predicted.status() == PrOutcome.Status.UPDATED) {
             System.out.println(" " + actual.prUrl());
@@ -148,9 +152,9 @@ public class ScanCommand implements CommandLineRunner, ScanListener {
     }
 
     @Override
-    public void reconcileFailed(ProposedUpdate update, String message) {
+    public void reconcileFailed(UpdateGroup group, String message) {
         System.out.println();
-        System.out.println(update.candidate().identifier() + ": FAILED - " + message);
+        System.out.println(group.identifier() + ": FAILED - " + message);
     }
 
     private void printLine(CandidateDependency candidate, ProposedUpdate update, boolean verbose) {

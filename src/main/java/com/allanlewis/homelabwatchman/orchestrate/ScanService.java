@@ -9,6 +9,7 @@ import com.allanlewis.homelabwatchman.persist.ScanRunOutcomeWriter;
 import com.allanlewis.homelabwatchman.persist.ScanRunRepository;
 import com.allanlewis.homelabwatchman.plan.PlanResult;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
+import com.allanlewis.homelabwatchman.plan.UpdateGroup;
 import com.allanlewis.homelabwatchman.plan.UpdateKind;
 import com.allanlewis.homelabwatchman.plan.UpdatePlanner;
 import com.allanlewis.homelabwatchman.scan.CandidateDependency;
@@ -18,8 +19,10 @@ import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -98,12 +101,15 @@ public class ScanService {
                 listener.branchCleanupFailed(e.getMessage());
             }
 
-            closeStalePrsForNoOpCandidates(resolved, byCandidate, listener);
+            closeStalePrsForUpToDateIdentifiers(candidates, plan, byCandidate, listener);
 
             if (!updates.isEmpty()) {
-                prOutcomes = reconcileAll(repoRoot, updates, listener);
+                prOutcomes = reconcileAll(repoRoot, UpdateGroup.of(updates), listener);
+                // Distinct: every file in a multi-file group carries the same
+                // outcome, but it's still one PR.
                 prsOpened = (int) prOutcomes.values().stream()
                         .filter(o -> o.status() == PrOutcome.Status.CREATED)
+                        .distinct()
                         .count();
             }
         }
@@ -126,35 +132,50 @@ public class ScanService {
         return new ScanResult(candidates, byCandidate, updates, planFailures, prOutcomes, prsOpened, scanRun);
     }
 
-    private void closeStalePrsForNoOpCandidates(
+    /**
+     * PR branches are per identifier, not per file, so "stale" has to be
+     * decided per identifier too: only when EVERY file pinning it resolved
+     * and none has a pending update. One up-to-date copy (e.g. the NixOS
+     * module already on the latest homelab-metrics) must not close the PR
+     * that's still bumping another copy (the linux compose template), and
+     * one copy failing to resolve leaves the identifier untouched entirely.
+     */
+    private void closeStalePrsForUpToDateIdentifiers(
             List<CandidateDependency> candidates,
+            PlanResult plan,
             Map<CandidateDependency, ProposedUpdate> byCandidate,
             ScanListener listener) {
-        for (CandidateDependency candidate : candidates) {
-            if (byCandidate.containsKey(candidate)) {
+        Set<String> identifiers = new LinkedHashSet<>();
+        candidates.forEach(c -> identifiers.add(c.identifier()));
+
+        for (String identifier : identifiers) {
+            boolean anyPendingOrFailed = candidates.stream()
+                    .filter(c -> c.identifier().equals(identifier))
+                    .anyMatch(c -> byCandidate.containsKey(c) || plan.failed(c));
+            if (anyPendingOrFailed) {
                 continue;
             }
             try {
-                int closed = pullRequestClient.closeStalePrs(candidate);
-                listener.stalePrsClosed(candidate, closed);
+                int closed = pullRequestClient.closeStalePrs(identifier);
+                listener.stalePrsClosed(identifier, closed);
             } catch (RuntimeException e) {
-                listener.stalePrCleanupFailed(candidate, e.getMessage());
+                listener.stalePrCleanupFailed(identifier, e.getMessage());
             }
         }
     }
 
     private Map<CandidateDependency, PrOutcome> reconcileAll(
-            Path repoRoot, List<ProposedUpdate> updates, ScanListener listener) {
+            Path repoRoot, List<UpdateGroup> groups, ScanListener listener) {
         Map<CandidateDependency, PrOutcome> outcomes = new LinkedHashMap<>();
 
         listener.reconcileStarting();
-        for (ProposedUpdate update : updates) {
+        for (UpdateGroup group : groups) {
             try {
-                reconcileOne(repoRoot, update, outcomes, listener);
+                reconcileOne(repoRoot, group, outcomes, listener);
             } catch (RuntimeException e) {
                 // One dependency's GitHub/AI call failing (rate limit, transient
                 // API error, etc.) shouldn't abort every other update in this run.
-                listener.reconcileFailed(update, e.getMessage());
+                listener.reconcileFailed(group, e.getMessage());
             }
         }
 
@@ -162,17 +183,21 @@ public class ScanService {
     }
 
     private void reconcileOne(
-            Path repoRoot, ProposedUpdate update, Map<CandidateDependency, PrOutcome> outcomes, ScanListener listener) {
-        PrOutcome predicted = pullRequestClient.checkStatus(repoRoot, update);
+            Path repoRoot, UpdateGroup group, Map<CandidateDependency, PrOutcome> outcomes, ScanListener listener) {
+        PrOutcome predicted = pullRequestClient.checkStatus(repoRoot, group);
         PrOutcome outcome = predicted;
         PrText text = null;
 
         if (predicted.status() == PrOutcome.Status.CREATED || predicted.status() == PrOutcome.Status.UPDATED) {
-            text = prTextGenerator.generate(update);
-            outcome = pullRequestClient.apply(repoRoot, update, text);
+            text = prTextGenerator.generate(group);
+            outcome = pullRequestClient.apply(repoRoot, group, text);
         }
 
-        listener.reconcileOutcome(update, predicted, outcome, text);
-        outcomes.put(update.candidate(), outcome);
+        listener.reconcileOutcome(group, predicted, outcome, text);
+        // Every file in the group shares the one PR, so each candidate
+        // records the same outcome/URL in persisted state.
+        for (ProposedUpdate member : group.members()) {
+            outcomes.put(member.candidate(), outcome);
+        }
     }
 }

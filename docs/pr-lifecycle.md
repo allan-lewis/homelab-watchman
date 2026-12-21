@@ -13,6 +13,18 @@ watchman/digest-refresh/<slug>
 
 `<slug>` is the dependency's identifier, lowercased with everything non-alphanumeric collapsed to `-` (e.g. `ghcr.io/linuxserver/sonarr` → `ghcr-io-linuxserver-sonarr`). The branch name is stable across runs *regardless of which specific value is currently being proposed* — that's what makes "amend in place" possible instead of accumulating a new PR every time a newer version shows up. An open `v1→v2` PR becomes `v1→v3` in place (same PR, same number, branch reset + retitled) once `v3` is released, rather than sitting stale next to a brand new PR.
 
+### One identifier, several files: still one PR
+
+The same identifier can be pinned in more than one file - `docker.io/allanelewis/homelab-metrics` is in both `nixos/modules/oci-containers/homelab-metrics/default.nix` and `linux/ansible/roles/linux_services/templates/homelab-metrics.compose.yaml.j2`. Since the branch name comes from the identifier alone, `ScanService` groups every pending update for an identifier into one `UpdateGroup` before reconciling, and that group is one PR:
+
+- Only files that are actually behind are in it. If the NixOS copy is already current and the compose copy isn't, the PR touches only the compose file.
+- When several files are behind, the PR edits all of them - one commit per file on the same branch. An open PR that only carries some of them (e.g. opened before a second file started pinning the identifier) is `UPDATED`, not `UNCHANGED`.
+- The group's kind is the strongest member's: `VERSION_BUMP` beats `DIGEST_REFRESH`. A file needing only a digest refresh is already on the latest tag the bump targets, so both files land on the same `tag@digest`.
+- Every member must move to the identical value. If two files would move to different values (e.g. differently-shaped tags), the group fails with a "disagree on the target value" reconcile error rather than opening a PR whose title describes only half of it.
+- The stale-PR sweep is per identifier too: it only closes PRs when *every* file pinning the identifier resolved and none has a pending update (see below).
+
+This is also why the linux tree writes the full `docker.io/...` form: an identifier spelled differently in two files (`allanelewis/homelab-metrics` vs `docker.io/allanelewis/homelab-metrics`) is two unrelated dependencies with two PRs, since `oldText` must match each file exactly.
+
 ## The four outcomes for a pending update
 
 Every dependency with an actual pending update this run (anything that isn't `no-op`) gets checked against GitHub's real current state and lands in exactly one of these:
@@ -66,7 +78,7 @@ This exists because `allans-home-lab`'s "automatically delete head branches" rep
 
 ### Stale-PR cleanup for no-op candidates
 
-For every dependency that's `no-op` this run — meaning the planner looked and found nothing to propose — any still-open PR on *either* of its branches is stale by definition, no matter how it got that way. The branch is deleted immediately after the PR is closed, not left for `cleanupMergedBranches()` to find later — that sweep only ever looks at *merged* PRs, so a closed-without-merge branch from here would otherwise sit on the remote forever.
+For every identifier that's `no-op` in every file that pins it this run (and didn't fail to resolve in any of them) — meaning the planner looked and found nothing to propose — any still-open PR on *either* of its branches is stale by definition, no matter how it got that way. The branch is deleted immediately after the PR is closed, not left for `cleanupMergedBranches()` to find later — that sweep only ever looks at *merged* PRs, so a closed-without-merge branch from here would otherwise sit on the remote forever.
 
 ```
 twingate/connector: closed 1 stale PR(s) - already up to date.
