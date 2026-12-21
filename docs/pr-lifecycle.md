@@ -62,7 +62,7 @@ Why: merging the digest-refresh PR would just pin a tag that's about to be repla
 
 ## Two cleanup sweeps that don't depend on what's currently pending
 
-These run on every `--apply`, before the per-update reconcile loop, and are the reason a dependency doesn't need an active `ProposedUpdate` this run for its PR state to get fixed up.
+These run on every `--apply`, before the per-update reconcile loop (with `--only`, the stale-PR sweep is scoped to that identifier, but merged-branch cleanup still covers every merged PR — see [usage.md](usage.md#--only-identifier)), and are the reason a dependency doesn't need an active `ProposedUpdate` this run for its PR state to get fixed up.
 
 ### Merged-branch cleanup
 

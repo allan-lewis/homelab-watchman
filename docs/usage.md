@@ -95,7 +95,9 @@ Combine freely with `--apply`; it only affects what's printed, not what's done.
 
 ### `--only <identifier>`
 
-Restricts the *entire* run — scan, plan, and (if `--apply` is also given) every reconcile/cleanup step — to one dependency, matched by its exact identifier string. Identifiers are the first column of every report line, so copy from there: `ghcr.io/linuxserver/sonarr`, `twingate/connector`, `bpg/proxmox`, `immich-app/immich`, etc.
+Restricts the run — scan, plan, persisted state, and (if `--apply` is also given) the stale-PR sweep and reconciliation — to one dependency, matched by its exact identifier string. If that identifier is pinned in more than one file, every file is in scope, since they share one PR.
+
+The one exception is **merged-branch cleanup**: it still runs across *all* of this tool's merged PRs on every `--apply`, scoped or not. It's keyed off merged PRs rather than this run's candidates, so there's no "one dependency" to narrow it to, and it's safe to run regardless: it only deletes the leftover head branch of an already-merged PR, and never a branch an open PR is currently using (see [pr-lifecycle.md](pr-lifecycle.md#merged-branch-cleanup)). In practice that means a scoped `--apply` can print `Deleted N merged PR branch(es).` for dependencies other than the one you named. Identifiers are the first column of every report line, so copy from there: `ghcr.io/linuxserver/sonarr`, `twingate/connector`, `bpg/proxmox`, `immich-app/immich`, etc.
 
 This is the main tool for safely validating a change before trusting it against everything else:
 
