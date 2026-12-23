@@ -56,6 +56,8 @@ Full flag reference, including `-v`/`--verbose` and exactly what
 
 Each run persists state to a local H2 file DB (`./data/`) and writes
 Prometheus metrics in textfile-collector format to `./metrics/homelab-watchman.prom`.
+A server also serves them live on `GET /api/metrics`; see
+[docs/usage.md](docs/usage.md#get-apimetrics) for the metric list.
 
 ## Running as a server
 

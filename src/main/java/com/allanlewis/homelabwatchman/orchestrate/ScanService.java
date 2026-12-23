@@ -17,6 +17,7 @@ import com.allanlewis.homelabwatchman.scan.DependencyExtractor;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -89,6 +90,9 @@ public class ScanService {
                 .toList();
 
         listener.planned(candidates, byCandidate, updates, planFailures, apply);
+        if (!planFailures.isEmpty()) {
+            metricsRecorder.recordError(ScanMetricsRecorder.STAGE_RESOLVE, planFailures.size());
+        }
 
         Map<CandidateDependency, PrOutcome> prOutcomes = Map.of();
         int prsOpened = 0;
@@ -97,7 +101,9 @@ public class ScanService {
             try {
                 int branchesDeleted = pullRequestClient.cleanupMergedBranches();
                 listener.branchesCleaned(branchesDeleted);
+                metricsRecorder.recordBranchesDeleted(branchesDeleted);
             } catch (RuntimeException e) {
+                metricsRecorder.recordError(ScanMetricsRecorder.STAGE_BRANCH_CLEANUP, 1);
                 listener.branchCleanupFailed(e.getMessage());
             }
 
@@ -127,6 +133,9 @@ public class ScanService {
                 .collect(Collectors.groupingBy(ProposedUpdate::kind, Collectors.counting()));
         metricsRecorder.recordCandidatesByKind(countsByKind);
         metricsRecorder.recordPrsOpened(prsOpened);
+        metricsRecorder.recordRunCompleted(
+                Duration.between(scanRun.getStartedAt(), scanRun.getFinishedAt()),
+                candidates.size(), countsByKind, planFailures.size());
         metricsRecorder.writeTo(metricsOutputPath);
 
         return new ScanResult(candidates, byCandidate, updates, planFailures, prOutcomes, prsOpened, scanRun);
@@ -158,7 +167,9 @@ public class ScanService {
             try {
                 int closed = pullRequestClient.closeStalePrs(identifier);
                 listener.stalePrsClosed(identifier, closed);
+                metricsRecorder.recordStalePrsClosed(closed);
             } catch (RuntimeException e) {
+                metricsRecorder.recordError(ScanMetricsRecorder.STAGE_STALE_PR_CLEANUP, 1);
                 listener.stalePrCleanupFailed(identifier, e.getMessage());
             }
         }
@@ -175,6 +186,7 @@ public class ScanService {
             } catch (RuntimeException e) {
                 // One dependency's GitHub/AI call failing (rate limit, transient
                 // API error, etc.) shouldn't abort every other update in this run.
+                metricsRecorder.recordError(ScanMetricsRecorder.STAGE_RECONCILE, 1);
                 listener.reconcileFailed(group, e.getMessage());
             }
         }
@@ -194,6 +206,7 @@ public class ScanService {
         }
 
         listener.reconcileOutcome(group, predicted, outcome, text);
+        metricsRecorder.recordPrOutcome(outcome.status());
         // Every file in the group shares the one PR, so each candidate
         // records the same outcome/URL in persisted state.
         for (ProposedUpdate member : group.members()) {

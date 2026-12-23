@@ -393,11 +393,36 @@ that eventually consumes it lives elsewhere and isn't in scope here). See
 
 ## metrics
 
-Micrometer `PrometheusMeterRegistry`, scraped in-process (no HTTP
-endpoint, no actuator starter) and written as a textfile-collector
-`.prom` file after each run - matches the pattern `allans-home-lab`'s
-`node-exporter` already uses (`--collector.textfile.directory`), rather
-than requiring a Pushgateway or a long-lived process to scrape.
+Micrometer `PrometheusMeterRegistry` (a plain bean in `MetricsConfig`;
+deliberately still no actuator starter), exposed two ways from the same
+registry:
+
+- **Server mode: live on `GET /api/metrics`** (`api.MetricsController`),
+  under `/api` like the rest of the server, so a scrape job sets
+  `metrics_path = "/api/metrics"`. `MetricsConfig` also binds the standard
+  JVM/process/system meters here, and only here.
+- **Every run: a textfile-collector `.prom` file**, matching the pattern
+  `allans-home-lab`'s `node-exporter` already uses
+  (`--collector.textfile.directory`), for a one-shot CLI that has no
+  process left to scrape. In the container this lands in
+  `/var/lib/homelab-watchman/metrics`, which node_exporter doesn't read,
+  so for a deployment it's the endpoint that matters.
+
+`metrics.ScanMetricsRecorder` owns every `homelab_watchman_*` meter.
+`ScanService` records errors at the same points it reports them to its
+`ScanListener` (resolve failures, per-PR reconcile failures, both cleanup
+sweeps), plus PR outcomes and the completed-run summary.
+`ScheduledScanRunner` records runs that fail outright, tagged by whether
+provisioning or the scan threw. `SchedulingConfig` records each next-run
+time the jittered trigger picks. Error series are pre-registered at zero
+for every stage, so an alert on `increase()` fires on the very first
+error rather than missing it while the series springs into existence at 1.
+
+Registry traffic is counted below all of that, on the Apache HttpClient
+inside `DefaultOciRegistryClient`: a response interceptor counts every
+attempt by host and status (retries included, so 429s are visible even
+when a retry then succeeds), and `RegistryRetryStrategy` counts the
+retries it decides on. Full metric list: [usage.md](usage.md#get-apimetrics).
 
 ## Secrets
 

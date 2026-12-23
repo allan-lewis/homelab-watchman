@@ -1,11 +1,14 @@
 package com.allanlewis.homelabwatchman.scheduler;
 
+import com.allanlewis.homelabwatchman.metrics.ScanMetricsRecorder;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.random.RandomGenerator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.SchedulingConfigurer;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
@@ -25,21 +28,30 @@ import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 public class SchedulingConfig implements SchedulingConfigurer {
 
     private final ScheduledScanRunner runner;
+    private final ScanMetricsRecorder metricsRecorder;
     private final String cron;
     private final Duration jitter;
 
     public SchedulingConfig(
             ScheduledScanRunner runner,
+            ScanMetricsRecorder metricsRecorder,
             @Value("${homelab.watchman.schedule.cron}") String cron,
             @Value("${homelab.watchman.schedule.jitter:5m}") Duration jitter) {
         this.runner = runner;
+        this.metricsRecorder = metricsRecorder;
         this.cron = cron;
         this.jitter = jitter;
     }
 
     @Override
     public void configureTasks(ScheduledTaskRegistrar registrar) {
-        registrar.addTriggerTask(runner::runScheduledScan,
-                new JitteredCronTrigger(cron, jitter, ZoneId.systemDefault(), RandomGenerator.getDefault()));
+        Trigger jittered = new JitteredCronTrigger(cron, jitter, ZoneId.systemDefault(), RandomGenerator.getDefault());
+        registrar.addTriggerTask(runner::runScheduledScan, context -> {
+            Instant next = jittered.nextExecution(context);
+            if (next != null) {
+                metricsRecorder.recordNextScheduledScan(next);
+            }
+            return next;
+        });
     }
 }

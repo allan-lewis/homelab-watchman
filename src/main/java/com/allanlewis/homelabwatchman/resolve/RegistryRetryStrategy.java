@@ -1,7 +1,12 @@
 package com.allanlewis.homelabwatchman.resolve;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import org.apache.hc.client5.http.RouteInfo;
 import org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.core5.http.HttpHeaders;
 import org.apache.hc.core5.http.HttpResponse;
 import org.apache.hc.core5.http.protocol.HttpContext;
@@ -18,6 +23,9 @@ import org.apache.hc.core5.util.TimeValue;
  * after a burst - every request inside that window burned its single retry
  * one second later, still inside the window, and failed. The total backoff
  * here (~60s) is deliberately longer than the longest window seen.
+ *
+ * Each retry it decides on is counted as
+ * homelab_watchman_registry_retries_total{host,status}.
  */
 public class RegistryRetryStrategy extends DefaultHttpRequestRetryStrategy {
 
@@ -25,8 +33,35 @@ public class RegistryRetryStrategy extends DefaultHttpRequestRetryStrategy {
     static final Duration BASE_DELAY = Duration.ofSeconds(2);
     static final Duration MAX_DELAY = Duration.ofSeconds(30);
 
+    private final MeterRegistry meterRegistry;
+
     public RegistryRetryStrategy() {
+        this(new SimpleMeterRegistry());
+    }
+
+    public RegistryRetryStrategy(MeterRegistry meterRegistry) {
         super(MAX_RETRIES, TimeValue.of(BASE_DELAY));
+        this.meterRegistry = meterRegistry;
+    }
+
+    @Override
+    public boolean retryRequest(HttpResponse response, int execCount, HttpContext context) {
+        boolean retry = super.retryRequest(response, execCount, context);
+        if (retry) {
+            Counter.builder("homelab_watchman_registry_retries_total")
+                    .description("Registry requests retried after a 429/503")
+                    .tag("host", hostOf(context))
+                    .tag("status", Integer.toString(response.getCode()))
+                    .register(meterRegistry)
+                    .increment();
+        }
+        return retry;
+    }
+
+    /** The request's target host, or "unknown" - for metric labels only. */
+    static String hostOf(HttpContext context) {
+        RouteInfo route = context == null ? null : HttpClientContext.castOrCreate(context).getHttpRoute();
+        return route == null || route.getTargetHost() == null ? "unknown" : route.getTargetHost().getHostName();
     }
 
     @Override

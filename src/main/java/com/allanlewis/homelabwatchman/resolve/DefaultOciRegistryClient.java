@@ -1,6 +1,8 @@
 package com.allanlewis.homelabwatchman.resolve;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -11,6 +13,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -64,10 +67,21 @@ public class DefaultOciRegistryClient implements OciRegistryClient {
     private final Map<String, AuthChallenge> challenges = new ConcurrentHashMap<>();
     private final Map<String, CachedToken> tokens = new ConcurrentHashMap<>();
 
-    public DefaultOciRegistryClient() {
+    @Autowired
+    public DefaultOciRegistryClient(MeterRegistry meterRegistry) {
         this(RestClient.builder()
-                .requestFactory(new HttpComponentsClientHttpRequestFactory(
-                        HttpClients.custom().setRetryStrategy(new RegistryRetryStrategy()).build()))
+                .requestFactory(new HttpComponentsClientHttpRequestFactory(HttpClients.custom()
+                        .setRetryStrategy(new RegistryRetryStrategy(meterRegistry))
+                        // Fires once per attempt, retries included, so 429s
+                        // show up here even when a retry later succeeds.
+                        .addResponseInterceptorLast((response, entity, context) ->
+                                Counter.builder("homelab_watchman_registry_requests_total")
+                                        .description("Registry HTTP requests by host and response status")
+                                        .tag("host", RegistryRetryStrategy.hostOf(context))
+                                        .tag("status", Integer.toString(response.getCode()))
+                                        .register(meterRegistry)
+                                        .increment())
+                        .build()))
                 .build(), Clock.systemUTC());
     }
 

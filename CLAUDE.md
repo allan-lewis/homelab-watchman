@@ -68,7 +68,7 @@ in [architecture.md](docs/architecture.md#resolve)), and the full vcs PR
 lifecycle including both cleanup sweeps. Also: a `server` Spring profile
 that runs scans on a cron schedule (always applying - no dry-run default)
 and exposes a read-only REST API over run history and current dependency
-state, for a container deployment on a NixOS host - see architecture.md's
+state, plus Prometheus metrics on `/api/metrics`, for a container deployment on a NixOS host - see architecture.md's
 `provision`/`orchestrate`/`scheduler`/`api` sections. No auth on the API
 (trusted LAN only) and no write endpoints; only the scheduler triggers
 scans. Also: CI (`.github/workflows/docker-image.yml`) now validates every

@@ -127,7 +127,7 @@ All consumed via Doppler (`homelab` project, `prd` config):
 Every run, dry or `--apply`, writes to:
 
 - `./data/homelab-watchman.mv.db` — H2 file DB (`ScanRun` + `DependencyState` + `ScanRunOutcome` tables). Gitignored.
-- `./metrics/homelab-watchman.prom` — Prometheus textfile-collector format, matching `allans-home-lab`'s existing `node_exporter --collector.textfile.directory` pattern. Gitignored.
+- `./metrics/homelab-watchman.prom` — Prometheus textfile-collector format, matching `allans-home-lab`'s existing `node_exporter --collector.textfile.directory` pattern. Gitignored. The same metrics are served live by a server on [`GET /api/metrics`](#get-apimetrics); see that section for what they are.
 
 Both accumulate across runs. Neither is needed to understand a single run's console output, but they're there to give a future GUI or dashboard real history to render — and, as of the `server` profile, the [API](#api) below reads directly from them.
 
@@ -201,3 +201,28 @@ Plain liveness check - no data, just confirms the app is up and the embedded web
 ```json
 { "status": "ok", "service": "homelab-watchman" }
 ```
+
+### `GET /api/metrics`
+
+Prometheus text exposition format (`text/plain;version=0.0.4`), served from the same registry the textfile above is written from. It lives under `/api` like everything else, so a scrape job needs `metrics_path = "/api/metrics"` rather than Prometheus's default `/metrics`.
+
+Counters are cumulative since the process started (one run for the CLI, the container's lifetime for a server, so use `increase()`/`rate()`). `last_run_*` gauges describe only the most recent completed run.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `homelab_watchman_errors_total` | `stage` | Errors by stage. `resolve` counts each dependency that couldn't be resolved, `reconcile` each PR that failed to open or update, and `branch_cleanup` / `stale_pr_cleanup` each failed cleanup call. `provision` (zipball download) and `scan` (anything else) count scheduled runs that failed outright. Every stage is present at 0 from startup, so `increase(...[6h]) > 0` catches the first one. |
+| `homelab_watchman_runs_total` | `outcome` | `completed` (possibly with per-dependency errors above) or `failed` (never finished). |
+| `homelab_watchman_run_duration_seconds` | | Summary (`_count`/`_sum`/`_max`) of completed runs' wall-clock time. |
+| `homelab_watchman_last_run_timestamp_seconds` | | When the last run completed. `time() - this` is the "has it stopped running?" alert. |
+| `homelab_watchman_last_failure_timestamp_seconds` | | When a scheduled run last failed outright (0 = not since startup). |
+| `homelab_watchman_next_scheduled_scan_timestamp_seconds` | | When the next scheduled scan starts, jitter included (server mode). |
+| `homelab_watchman_last_run_candidates` | | Dependencies in scope last run. |
+| `homelab_watchman_last_run_updates` | `kind` | Pending updates found last run (`VERSION_BUMP` / `DIGEST_REFRESH`). |
+| `homelab_watchman_last_run_resolve_failures` | | Dependencies that failed to resolve last run. |
+| `homelab_watchman_pr_outcomes_total` | `status` | Reconciled PRs, one per PR: `CREATED` / `UPDATED` / `UNCHANGED` / `SKIPPED_REJECTED`. |
+| `homelab_watchman_stale_prs_closed_total`, `homelab_watchman_branches_deleted_total` | | The two cleanup sweeps' work. |
+| `homelab_watchman_registry_requests_total` | `host`, `status` | Every OCI registry HTTP attempt, retries included, so a `status="429"` series is exactly the rate limiting. Appears per host/status on first use. |
+| `homelab_watchman_registry_retries_total` | `host`, `status` | Retries `RegistryRetryStrategy` decided on (429/503). Appears on the first retry. |
+| `homelab_watchman_candidates_total`, `homelab_watchman_prs_opened_total` | `kind` / | Older cumulative counters, kept as they were. |
+
+Server mode also exports the standard Micrometer `jvm_*`, `process_*` (including `process_start_time_seconds`, i.e. restarts) and `system_*` meters. The CLI's textfile leaves those out.
