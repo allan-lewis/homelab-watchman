@@ -8,11 +8,10 @@ import java.nio.file.Path;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Runs unattended on a cron, always applying (creates/updates PRs, no
+ * Runs unattended on a (jittered) cron, always applying (creates/updates PRs, no
  * dry-run) against a fresh checkout of the base branch. Broad exception
  * handling so one bad run (download failure, GitHub API outage) never
  * stops future scheduled invocations.
@@ -31,7 +30,7 @@ public class ScheduledScanRunner {
         this.scanService = scanService;
     }
 
-    @Scheduled(cron = "${homelab.watchman.schedule.cron}")
+    /** Invoked by SchedulingConfig on a JitteredCronTrigger. */
     public void runScheduledScan() {
         log.info("Starting scheduled scan");
         Path repoRoot = null;

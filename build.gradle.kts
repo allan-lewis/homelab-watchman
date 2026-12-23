@@ -34,6 +34,10 @@ dependencies {
 
     implementation("io.micrometer:micrometer-registry-prometheus")
 
+    // Registry lookups use it directly for a 429-aware retry strategy (see
+    // resolve.RegistryRetryStrategy); version managed by Spring Boot's BOM.
+    implementation("org.apache.httpcomponents.client5:httpclient5")
+
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-data-jpa-test")

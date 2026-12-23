@@ -24,5 +24,8 @@ homelab:
       base-branch: main
     schedule:
       cron: "0 0 6 * * *"
+      # Each run lands at a random offset within +/- this of the cron time
+      # (env: HOMELAB_WATCHMAN_SCHEDULE_JITTER). 0 disables.
+      jitter: 5m
     metrics:
       output-path: ./metrics/homelab-watchman.prom

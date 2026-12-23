@@ -141,7 +141,7 @@ doppler run -- env SPRING_PROFILES_ACTIVE=server ./gradlew bootRun
 
 - No `scan` CLI command runs — the `ScanCommand` CommandLineRunner is disabled in this profile (`@Profile("!server")`).
 - An embedded web server starts instead (`WebApplicationType.SERVLET`, decided in `HomelabWatchmanApplication.main()` before Spring's own profile machinery is even available, by reading `SPRING_PROFILES_ACTIVE`/`spring.profiles.active` directly).
-- A scan runs automatically on a cron schedule (`homelab.watchman.schedule.cron`, default `0 0 6 * * *`) via `scheduler.ScheduledScanRunner`. Unlike the CLI's dry-run default, the scheduled scan **always applies** — it's meant to run unattended, so there's no point in a scan that reports and does nothing.
+- A scan runs automatically on a cron schedule (`homelab.watchman.schedule.cron`, default `0 0 6 * * *`; env `HOMELAB_WATCHMAN_SCHEDULE_CRON`) via `scheduler.ScheduledScanRunner`, each run shifted by a random offset of up to plus or minus `homelab.watchman.schedule.jitter` (default `5m`; env `HOMELAB_WATCHMAN_SCHEDULE_JITTER`, `0` disables). The chosen time is logged as `Next scheduled scan at ...`. Unlike the CLI's dry-run default, the scheduled scan **always applies** — it's meant to run unattended, so there's no point in a scan that reports and does nothing.
 - The [API](#api) below becomes available.
 - One failed scheduled run (a download failure, a GitHub API outage) is logged and does not stop future scheduled runs — `ScheduledScanRunner` catches broadly and always cleans up its ephemeral checkout.
 

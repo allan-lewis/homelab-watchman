@@ -99,6 +99,8 @@ A second, separate real case found the matching gap on the branch side: a batch 
 
 Fix: the registry client now throws on any non-2xx, `UpdatePlanner.plan()` records a per-dependency failure (returned in `PlanResult.failures()`) instead of aborting the whole run, and `ScanService` excludes failed dependencies from this sweep and from persisted state/outcomes. Regression tests: `DefaultOciRegistryClientTest`, `UpdatePlannerTest.oneCandidateFailingToResolveIsRecordedAndDoesNotStopTheRest`, `ScanServiceTest.aCandidateThatFailedToResolveIsNeverTreatedAsUpToDate`. The two wrongly-closed PRs were recovered by restoring their branches at their original head commits and reopening them, with a correcting comment.
 
+Later follow-up on the cause. deneb's journal showed each 06:00 run's first registry calls succeeding and the 429s starting 16-66s in: lscr.io first, then ghcr.io, for 20-40s, about 370 HTTP requests per run in total. The same scan from the same public IP mid-afternoon got zero 429s, retried or otherwise. No credentials are involved anywhere: every token is anonymous, and the Docker Hub credentials are only ever used by CI to push this tool's image. So the burst tripped a limit that the 06:00:00 UTC timing likely made stricter. Three mitigations followed: caching auth challenges and tokens (a full dry run went from 290 registry requests to 185), a 429-aware backoff instead of one retry after 1s, and a jittered schedule. See architecture.md's `resolve` and `scheduler` sections.
+
 Both sweeps wrap each dependency in its own try/catch — a transient failure in cleanup for one dependency doesn't stop the sweep for the rest, or block the reconcile loop that follows.
 
 ## What "rejection" actually means, precisely

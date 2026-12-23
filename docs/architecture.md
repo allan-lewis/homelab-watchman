@@ -90,6 +90,19 @@ be a user-supplied `--repo <path>`.
 - `OciRegistryClient` — speaks the standard OCI Distribution HTTP API.
   One implementation covers docker.io, ghcr.io, and lscr.io (lscr.io is a
   pure proxy in front of ghcr.io - confirmed live, same auth realm).
+  Request budget matters here, because every call is anonymous and
+  ghcr.io/lscr.io rate-limit per IP (see pr-lifecycle.md's "A failed lookup
+  is not a no-op" for the deneb incident):
+  - The `/v2/` auth challenge is cached per registry host, and pull tokens
+    per repository for up to 60s (shorter if the token's `expires_in` says
+    so). Before this, every lookup cost three requests - probe, token,
+    call. Measured on a full dry run: 290 registry requests before, 185
+    after (ghcr.io 160 to 117). Most of the rest is paginated `tags/list`
+    for the Servarr images, which caching can't reduce.
+  - `resolve.RegistryRetryStrategy` retries 429/503 up to 5 times,
+    honoring `Retry-After` and otherwise backing off 2s/4s/8s/16s/30s
+    (about a minute in total, longer than the 20-40s 429 windows seen),
+    instead of HttpClient's default single retry after 1s.
   Three operations:
   - `listTags` — paginated (`?n=1000`, following `Link: rel="next"`) tag
     enumeration. Needed because registry listing order isn't chronological
@@ -340,7 +353,14 @@ Only active under the `server` Spring profile (`@Profile("server")`
 throughout this package, plus a dedicated `@Configuration` class for
 `@EnableScheduling` so the scheduling infrastructure itself doesn't exist
 in the CLI's default profile). `ScheduledScanRunner.runScheduledScan()`
-runs on `homelab.watchman.schedule.cron`: provisions a fresh checkout via
+runs on `homelab.watchman.schedule.cron`, shifted by a random offset
+within plus or minus `homelab.watchman.schedule.jitter` (default `5m`; `0`
+disables) via `JitteredCronTrigger`, registered in `SchedulingConfig`. The
+offset keeps runs off the exact top-of-the-hour second that deneb's
+06:00:00 UTC runs got rate-limited at. Each run is anchored to its
+unshifted cron time, so offsets never drift and an early run never picks
+the same slot twice; each scheduled time is logged ("Next scheduled scan
+at ..."). The run itself provisions a fresh checkout via
 `RepoArchiveProvisioner`, calls `ScanService.run(..., apply=true,
 only=null, ScanListener.NO_OP)`, logs the result, and always cleans up
 the ephemeral checkout in a `finally` - even if the scan itself threw.
