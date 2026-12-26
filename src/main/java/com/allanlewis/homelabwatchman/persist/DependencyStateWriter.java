@@ -4,10 +4,12 @@ import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
 import com.allanlewis.homelabwatchman.plan.UpdatePlanner;
 import com.allanlewis.homelabwatchman.scan.CandidateDependency;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Upserts DependencyState for every candidate from a run, not just the ones
@@ -25,18 +27,23 @@ public class DependencyStateWriter {
         this.updatePlanner = updatePlanner;
     }
 
-    public void save(List<CandidateDependency> candidates, Map<CandidateDependency, ProposedUpdate> byCandidate) {
-        save(candidates, byCandidate, Map.of());
-    }
-
+    /**
+     * Rows are keyed by (identifier, repository-relative file) - see
+     * RepoPaths. Rows written before that, under an absolute temp-directory
+     * path, are dropped here: each one is a stale duplicate of a dependency
+     * the current run re-records under its relative path.
+     */
+    @Transactional
     public void save(
+            Path repoRoot,
             List<CandidateDependency> candidates,
             Map<CandidateDependency, ProposedUpdate> byCandidate,
             Map<CandidateDependency, PrOutcome> prOutcomesByCandidate) {
         Instant now = Instant.now();
+        repository.deleteByFileStartingWith("/");
 
         for (CandidateDependency candidate : candidates) {
-            String file = candidate.file().toString();
+            String file = RepoPaths.relative(repoRoot, candidate.file());
             DependencyState state = repository.findByIdentifierAndFile(candidate.identifier(), file)
                     .orElseGet(DependencyState::new);
 

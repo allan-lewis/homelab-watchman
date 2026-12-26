@@ -87,7 +87,7 @@ class ScanServiceTest {
         verify(pullRequestClient, never()).closeStalePrs(any());
         verify(pullRequestClient, never()).checkStatus(any(), any());
         verify(pullRequestClient, never()).apply(any(), any(), any());
-        verify(dependencyStateWriter).save(List.of(candidateA), Map.of(candidateA, update), Map.of());
+        verify(dependencyStateWriter).save(repoRoot, List.of(candidateA), Map.of(candidateA, update), Map.of());
     }
 
     @Test
@@ -112,9 +112,9 @@ class ScanServiceTest {
         order.verify(pullRequestClient).cleanupMergedBranches();
         order.verify(pullRequestClient).checkStatus(repoRoot, group);
         order.verify(pullRequestClient).apply(repoRoot, group, text);
-        order.verify(dependencyStateWriter).save(any(), any(), any());
+        order.verify(dependencyStateWriter).save(any(), any(), any(), any());
         order.verify(scanRunRepository).save(any());
-        order.verify(scanRunOutcomeWriter).save(eq(result.scanRun()), any(), any(), any());
+        order.verify(scanRunOutcomeWriter).save(eq(result.scanRun()), any(), any(), any(), any());
 
         assertThat(result.prsOpened()).isEqualTo(1);
     }
@@ -156,8 +156,8 @@ class ScanServiceTest {
 
         verify(pullRequestClient, never()).closeStalePrs("a/a");
         verify(pullRequestClient).closeStalePrs("b/b");
-        verify(dependencyStateWriter).save(List.of(candidateB), Map.of(), Map.of());
-        verify(scanRunOutcomeWriter).save(any(), eq(List.of(candidateB)), any(), any());
+        verify(dependencyStateWriter).save(repoRoot, List.of(candidateB), Map.of(), Map.of());
+        verify(scanRunOutcomeWriter).save(any(), eq(repoRoot), eq(List.of(candidateB)), any(), any());
         assertThat(result.planFailures()).containsOnlyKeys(candidateA);
     }
 

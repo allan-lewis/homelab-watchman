@@ -341,7 +341,15 @@ hand `ScanService` an already-fresh checkout.
 embedded H2 file DB) record every run's results. `DependencyState` holds
 one row per dependency - current/latest value, `UpdateKind`, and PR
 link/status - upserted every run for every candidate, not just the ones
-with a pending update, so it always reflects latest-known state.
+with a pending update, so it always reflects latest-known state. Rows are
+keyed by identifier plus the file's *repository-relative* path
+(`persist.RepoPaths`). They used to be keyed by the candidate's absolute
+path, which includes the fresh temp directory `provision` extracts into,
+so no run ever matched the previous run's row and every run added a
+duplicate row per dependency. `DependencyStateWriter` deletes any
+remaining absolute-path rows before each save. After a `--only` run, only
+that dependency is present until the next full scan re-records the rest.
+`ScanRunOutcome.file` is stored repository-relative the same way.
 `ScanRunOutcome` instead holds one row *per candidate per run*, linked to
 that run's `ScanRun` row by foreign key: `DependencyState` alone can't
 answer "what happened in run #42" once a later run overwrites it, and

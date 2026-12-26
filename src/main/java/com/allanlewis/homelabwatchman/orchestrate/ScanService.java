@@ -125,14 +125,14 @@ public class ScanService {
             }
         }
 
-        dependencyStateWriter.save(resolved, byCandidate, prOutcomes);
+        dependencyStateWriter.save(repoRoot, resolved, byCandidate, prOutcomes);
 
         scanRun.setFinishedAt(Instant.now());
         scanRun.setCandidatesFound(candidates.size());
         scanRun.setPrsOpened(prsOpened);
         scanRunRepository.save(scanRun);
 
-        scanRunOutcomeWriter.save(scanRun, resolved, byCandidate, prOutcomes);
+        scanRunOutcomeWriter.save(scanRun, repoRoot, resolved, byCandidate, prOutcomes);
 
         Map<UpdateKind, Long> countsByKind = updates.stream()
                 .collect(Collectors.groupingBy(ProposedUpdate::kind, Collectors.counting()));
