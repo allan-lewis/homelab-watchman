@@ -80,9 +80,18 @@ Each produces `CandidateDependency(identifier, file, currentValue, currentDigest
 `currentDigest() != null`, which stopped being reliable once a third kind
 with no digest existed.
 
-Every extractor just reads whatever `Path` it's handed - today that's
-always the temp directory `provision` just extracted, for both the CLI and
-the scheduled run. Nothing in this package knows or cares that it used to
+Every extractor just reads whatever `Path` it's handed - the temp
+directory `provision` just extracted, for both the CLI and the scheduled
+run, or the `homelab.watchman.scan.root` subdirectory of it when that's
+set (env `HOMELAB_WATCHMAN_SCAN_ROOT`, e.g. `infra` once allans-home-lab
+moves its infrastructure under `infra/`). `ScanService.resolveScanRoot()`
+does that resolution; the fixed paths above (`nixos/...`, `linux/...`) are
+relative to the scan root, not the repository. Only extraction is scoped:
+`vcs` still relativizes every file against the repository root, so PR
+edits land on the full path (`infra/nixos/...`). A configured root that
+doesn't exist, or that points outside the repository, fails the run
+rather than quietly finding zero candidates, which would look identical
+to "everything is up to date". Nothing in this package knows or cares that it used to
 be a user-supplied `--repo <path>`.
 
 ## resolve

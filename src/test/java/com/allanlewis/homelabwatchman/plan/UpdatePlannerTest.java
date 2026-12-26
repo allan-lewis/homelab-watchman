@@ -42,6 +42,21 @@ class UpdatePlannerTest {
     }
 
     @Test
+    void neverMovesFromCalendarTagsToSemverOrBack() {
+        // allans-home-lab's own images (allanelewis/homelab-*) are switching
+        // from calendar tags ("v2026.12.7") to plain semver ("1.0.0"), and
+        // both schemes stay in the registry until the old tags are deleted.
+        // Shape matching must keep them apart in both directions: the
+        // calendar tags would otherwise out-sort every 1.x release.
+        List<String> tags = List.of("v2026.12.0", "v2026.12.7", "1.0.0", "1.0.1", "1.1.0", "latest");
+
+        assertThat(planner.findNewerSameShapeVersion(tags, "1.0.0")).contains("1.1.0");
+        assertThat(planner.findNewerSameShapeVersion(tags, "1.1.0")).isEmpty();
+        assertThat(planner.findNewerSameShapeVersion(tags, "v2026.12.0")).contains("v2026.12.7");
+        assertThat(planner.findNewerSameShapeVersion(tags, "v2026.12.7")).isEmpty();
+    }
+
+    @Test
     void rejectsLidarrsAbandonedBuildNumberScheme() {
         assertThat(planner.findNewerSameShapeVersion(List.of("3.1.6", "8.1.2135"), "3.1.6")).isEmpty();
     }

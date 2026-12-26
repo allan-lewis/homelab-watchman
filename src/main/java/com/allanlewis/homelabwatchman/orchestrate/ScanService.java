@@ -16,6 +16,7 @@ import com.allanlewis.homelabwatchman.scan.CandidateDependency;
 import com.allanlewis.homelabwatchman.scan.DependencyExtractor;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,6 +46,7 @@ public class ScanService {
     private final PrTextGenerator prTextGenerator;
     private final PullRequestClient pullRequestClient;
     private final Path metricsOutputPath;
+    private final String scanRoot;
 
     public ScanService(
             List<DependencyExtractor> extractors,
@@ -55,7 +57,8 @@ public class ScanService {
             ScanMetricsRecorder metricsRecorder,
             PrTextGenerator prTextGenerator,
             PullRequestClient pullRequestClient,
-            @Value("${homelab.watchman.metrics.output-path}") String metricsOutputPath) {
+            @Value("${homelab.watchman.metrics.output-path}") String metricsOutputPath,
+            @Value("${homelab.watchman.scan.root:}") String scanRoot) {
         this.extractors = extractors;
         this.updatePlanner = updatePlanner;
         this.scanRunRepository = scanRunRepository;
@@ -65,14 +68,16 @@ public class ScanService {
         this.prTextGenerator = prTextGenerator;
         this.pullRequestClient = pullRequestClient;
         this.metricsOutputPath = Path.of(metricsOutputPath);
+        this.scanRoot = scanRoot == null ? "" : scanRoot.strip();
     }
 
     public ScanResult run(Path repoRoot, boolean apply, String only, ScanListener listener) {
         ScanRun scanRun = new ScanRun();
         scanRun.setStartedAt(Instant.now());
 
+        Path extractRoot = resolveScanRoot(repoRoot);
         List<CandidateDependency> candidates = extractors.stream()
-                .flatMap(extractor -> extractor.extract(repoRoot).stream())
+                .flatMap(extractor -> extractor.extract(extractRoot).stream())
                 .filter(c -> only == null || c.identifier().equals(only))
                 .toList();
 
@@ -212,5 +217,36 @@ public class ScanService {
         for (ProposedUpdate member : group.members()) {
             outcomes.put(member.candidate(), outcome);
         }
+    }
+    /**
+     * The directory extractors scan: the repository root, or the
+     * {@code homelab.watchman.scan.root} subdirectory of it (e.g. "infra"
+     * once allans-home-lab moves its infrastructure there). Only extraction
+     * is scoped - vcs still relativizes every file against repoRoot, so PR
+     * edits land on the right repo-relative path ("infra/nixos/...").
+     *
+     * A configured root that doesn't exist fails the run instead of
+     * scanning nothing: a scan that silently finds zero candidates looks
+     * exactly like "everything is up to date", whereas a failed run shows
+     * up in errors_total and its alert.
+     */
+    Path resolveScanRoot(Path repoRoot) {
+        if (scanRoot.isEmpty()) {
+            return repoRoot;
+        }
+        Path base = repoRoot.normalize();
+        Path root = base.resolve(scanRoot).normalize();
+        if (root.equals(base)) {
+            return repoRoot;
+        }
+        if (!root.startsWith(base)) {
+            throw new IllegalStateException(
+                    "homelab.watchman.scan.root must be a subdirectory of the repository: " + scanRoot);
+        }
+        if (!Files.isDirectory(root)) {
+            throw new IllegalStateException(
+                    "homelab.watchman.scan.root does not exist in the repository: " + scanRoot);
+        }
+        return root;
     }
 }

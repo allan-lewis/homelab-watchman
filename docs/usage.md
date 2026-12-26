@@ -122,6 +122,17 @@ All consumed via Doppler (`homelab` project, `prd` config):
 
 `HOMELAB_WATCHMAN_DOCKERHUB_USERNAME` / `_TOKEN` exist too, but aren't needed to *run* `scan` — they're only for `./gradlew bootBuildImage` + `docker push`, i.e. publishing this tool itself.
 
+## Scan root
+
+By default every extractor scans from the repository root. Set
+`homelab.watchman.scan.root` (env `HOMELAB_WATCHMAN_SCAN_ROOT`) to a
+subdirectory, e.g. `infra`, to scan only that part of the repository. The
+fixed paths some extractors read (`nixos/profiles/...`, `linux/...`) are
+then relative to it. PRs still edit the full repository path. A root that
+doesn't exist in the downloaded copy fails the run with
+`homelab.watchman.scan.root does not exist in the repository: <root>`
+instead of reporting nothing to update.
+
 ## Local state
 
 Every run, dry or `--apply`, writes to:
