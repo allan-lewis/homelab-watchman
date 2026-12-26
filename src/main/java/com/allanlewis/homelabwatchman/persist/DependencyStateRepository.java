@@ -14,4 +14,8 @@ public interface DependencyStateRepository extends JpaRepository<DependencyState
     Optional<DependencyState> findByIdentifierAndFile(String identifier, String file);
 
     List<DependencyState> findAllByOrderByIdentifierAsc();
+
+    // Clears rows keyed by an absolute temp-directory path (written before
+    // files were stored repository-relative) - see DependencyStateWriter.
+    long deleteByFileStartingWith(String prefix);
 }

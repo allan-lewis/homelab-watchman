@@ -80,9 +80,18 @@ Each produces `CandidateDependency(identifier, file, currentValue, currentDigest
 `currentDigest() != null`, which stopped being reliable once a third kind
 with no digest existed.
 
-Every extractor just reads whatever `Path` it's handed - today that's
-always the temp directory `provision` just extracted, for both the CLI and
-the scheduled run. Nothing in this package knows or cares that it used to
+Every extractor just reads whatever `Path` it's handed - the temp
+directory `provision` just extracted, for both the CLI and the scheduled
+run, or the `homelab.watchman.scan.root` subdirectory of it when that's
+set (env `HOMELAB_WATCHMAN_SCAN_ROOT`, e.g. `infra` once allans-home-lab
+moves its infrastructure under `infra/`). `ScanService.resolveScanRoot()`
+does that resolution; the fixed paths above (`nixos/...`, `linux/...`) are
+relative to the scan root, not the repository. Only extraction is scoped:
+`vcs` still relativizes every file against the repository root, so PR
+edits land on the full path (`infra/nixos/...`). A configured root that
+doesn't exist, or that points outside the repository, fails the run
+rather than quietly finding zero candidates, which would look identical
+to "everything is up to date". Nothing in this package knows or cares that it used to
 be a user-supplied `--repo <path>`.
 
 ## resolve
@@ -332,7 +341,15 @@ hand `ScanService` an already-fresh checkout.
 embedded H2 file DB) record every run's results. `DependencyState` holds
 one row per dependency - current/latest value, `UpdateKind`, and PR
 link/status - upserted every run for every candidate, not just the ones
-with a pending update, so it always reflects latest-known state.
+with a pending update, so it always reflects latest-known state. Rows are
+keyed by identifier plus the file's *repository-relative* path
+(`persist.RepoPaths`). They used to be keyed by the candidate's absolute
+path, which includes the fresh temp directory `provision` extracts into,
+so no run ever matched the previous run's row and every run added a
+duplicate row per dependency. `DependencyStateWriter` deletes any
+remaining absolute-path rows before each save. After a `--only` run, only
+that dependency is present until the next full scan re-records the rest.
+`ScanRunOutcome.file` is stored repository-relative the same way.
 `ScanRunOutcome` instead holds one row *per candidate per run*, linked to
 that run's `ScanRun` row by foreign key: `DependencyState` alone can't
 answer "what happened in run #42" once a later run overwrites it, and

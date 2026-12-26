@@ -22,6 +22,12 @@ homelab:
       token: ${HOMELAB_WATCHMAN_GITHUB_TOKEN:}
       repository: allan-lewis/allans-home-lab
       base-branch: main
+    scan:
+      # Subdirectory of the repository that extractors scan (env:
+      # HOMELAB_WATCHMAN_SCAN_ROOT). Empty means the repository root. PR
+      # edits still use repository-relative paths. A root that doesn't
+      # exist fails the run rather than scanning nothing.
+      root: ""
     schedule:
       cron: "0 0 6 * * *"
       # Each run lands at a random offset within +/- this of the cron time

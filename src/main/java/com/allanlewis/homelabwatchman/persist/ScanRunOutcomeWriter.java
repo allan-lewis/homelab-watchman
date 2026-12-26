@@ -3,6 +3,7 @@ package com.allanlewis.homelabwatchman.persist;
 import com.allanlewis.homelabwatchman.plan.ProposedUpdate;
 import com.allanlewis.homelabwatchman.scan.CandidateDependency;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,7 @@ public class ScanRunOutcomeWriter {
 
     public void save(
             ScanRun scanRun,
+            Path repoRoot,
             List<CandidateDependency> candidates,
             Map<CandidateDependency, ProposedUpdate> byCandidate,
             Map<CandidateDependency, PrOutcome> prOutcomesByCandidate) {
@@ -31,7 +33,7 @@ public class ScanRunOutcomeWriter {
             ScanRunOutcome outcome = new ScanRunOutcome();
             outcome.setScanRun(scanRun);
             outcome.setIdentifier(candidate.identifier());
-            outcome.setFile(candidate.file().toString());
+            outcome.setFile(RepoPaths.relative(repoRoot, candidate.file()));
 
             ProposedUpdate update = byCandidate.get(candidate);
             outcome.setUpdateKind(update != null ? update.kind() : null);

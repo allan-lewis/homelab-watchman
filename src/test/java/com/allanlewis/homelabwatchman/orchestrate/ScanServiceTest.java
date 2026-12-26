@@ -1,6 +1,7 @@
 package com.allanlewis.homelabwatchman.orchestrate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -25,10 +26,12 @@ import com.allanlewis.homelabwatchman.scan.DependencyExtractor;
 import com.allanlewis.homelabwatchman.scan.Ecosystem;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient;
 import com.allanlewis.homelabwatchman.vcs.PullRequestClient.PrOutcome;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.InOrder;
 
 /**
@@ -52,7 +55,7 @@ class ScanServiceTest {
     private final ScanService scanService = new ScanService(
             List.of(extractor), updatePlanner, scanRunRepository, dependencyStateWriter,
             scanRunOutcomeWriter, metricsRecorder, prTextGenerator, pullRequestClient,
-            "./build/test-metrics/homelab-watchman.prom");
+            "./build/test-metrics/homelab-watchman.prom", "");
 
     private final Path repoRoot = Path.of("/tmp/does-not-matter");
 
@@ -84,7 +87,7 @@ class ScanServiceTest {
         verify(pullRequestClient, never()).closeStalePrs(any());
         verify(pullRequestClient, never()).checkStatus(any(), any());
         verify(pullRequestClient, never()).apply(any(), any(), any());
-        verify(dependencyStateWriter).save(List.of(candidateA), Map.of(candidateA, update), Map.of());
+        verify(dependencyStateWriter).save(repoRoot, List.of(candidateA), Map.of(candidateA, update), Map.of());
     }
 
     @Test
@@ -109,9 +112,9 @@ class ScanServiceTest {
         order.verify(pullRequestClient).cleanupMergedBranches();
         order.verify(pullRequestClient).checkStatus(repoRoot, group);
         order.verify(pullRequestClient).apply(repoRoot, group, text);
-        order.verify(dependencyStateWriter).save(any(), any(), any());
+        order.verify(dependencyStateWriter).save(any(), any(), any(), any());
         order.verify(scanRunRepository).save(any());
-        order.verify(scanRunOutcomeWriter).save(eq(result.scanRun()), any(), any(), any());
+        order.verify(scanRunOutcomeWriter).save(eq(result.scanRun()), any(), any(), any(), any());
 
         assertThat(result.prsOpened()).isEqualTo(1);
     }
@@ -153,8 +156,8 @@ class ScanServiceTest {
 
         verify(pullRequestClient, never()).closeStalePrs("a/a");
         verify(pullRequestClient).closeStalePrs("b/b");
-        verify(dependencyStateWriter).save(List.of(candidateB), Map.of(), Map.of());
-        verify(scanRunOutcomeWriter).save(any(), eq(List.of(candidateB)), any(), any());
+        verify(dependencyStateWriter).save(repoRoot, List.of(candidateB), Map.of(), Map.of());
+        verify(scanRunOutcomeWriter).save(any(), eq(repoRoot), eq(List.of(candidateB)), any(), any());
         assertThat(result.planFailures()).containsOnlyKeys(candidateA);
     }
 
@@ -218,6 +221,50 @@ class ScanServiceTest {
         scanService.run(repoRoot, true, null, ScanListener.NO_OP);
 
         verify(pullRequestClient, never()).closeStalePrs(any());
+    }
+
+    @Test
+    void scanRootScopesExtractionToThatSubdirectory(@TempDir Path checkout) throws Exception {
+        Path infra = Files.createDirectory(checkout.resolve("infra"));
+        when(extractor.extract(infra)).thenReturn(List.of(candidateA));
+        when(updatePlanner.plan(any())).thenReturn(new PlanResult(List.of(), Map.of()));
+
+        ScanResult result = withScanRoot("infra").run(checkout, false, null, ScanListener.NO_OP);
+
+        assertThat(result.candidates()).containsExactly(candidateA);
+        verify(extractor, never()).extract(checkout);
+    }
+
+    @Test
+    void blankOrDotScanRootMeansTheRepositoryRoot(@TempDir Path checkout) {
+        assertThat(withScanRoot("").resolveScanRoot(checkout)).isEqualTo(checkout);
+        assertThat(withScanRoot(" ").resolveScanRoot(checkout)).isEqualTo(checkout);
+        assertThat(withScanRoot(".").resolveScanRoot(checkout)).isEqualTo(checkout);
+    }
+
+    @Test
+    void missingScanRootFailsTheRunInsteadOfFindingNothing(@TempDir Path checkout) {
+        assertThatThrownBy(() -> withScanRoot("infra").run(checkout, false, null, ScanListener.NO_OP))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("does not exist");
+        verify(extractor, never()).extract(any());
+    }
+
+    @Test
+    void scanRootCannotEscapeTheRepository(@TempDir Path checkout) {
+        assertThatThrownBy(() -> withScanRoot("../elsewhere").resolveScanRoot(checkout))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("subdirectory");
+        assertThatThrownBy(() -> withScanRoot("/etc").resolveScanRoot(checkout))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("subdirectory");
+    }
+
+    private ScanService withScanRoot(String scanRoot) {
+        return new ScanService(
+                List.of(extractor), updatePlanner, scanRunRepository, dependencyStateWriter,
+                scanRunOutcomeWriter, metricsRecorder, prTextGenerator, pullRequestClient,
+                "./build/test-metrics/homelab-watchman.prom", scanRoot);
     }
 
     private static UpdateGroup single(ProposedUpdate update) {
